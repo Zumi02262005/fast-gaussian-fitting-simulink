@@ -23,17 +23,27 @@ function s = error_summary(xEst, yEst, xTrue, yTrue)
 %   wild fits dominate the std and RMS. Reporting median, p95 and the failure
 %   rate alongside RMS keeps that visible.
 
-% TODO: [dx, dy, e] = centroid_error(...); ok = ~isnan(e)
-% TODO: counts: nTrials, nFailed, failRate
-% TODO: bias and std per axis over ok trials
-% TODO: rmsRadial via rms_error, meanE via mean_error (reuse; don't recompute by hand)
-% TODO: medianE = median(e(ok))
-% TODO: p95E: sort e(ok) and take the value at index ceil(0.95 * nUsed)
-%       (prctile would also work but needs the Statistics Toolbox)
-% TODO: if no trial succeeded, fill every statistic with NaN (failRate = 1)
-s = struct();   % TODO: replace
+[dx, dy, e] = centroid_error(xEst, yEst, xTrue, yTrue);
+ok = ~isnan(e);
+nTrials = numel(e);
+nFailed = sum(~ok);
+s = struct('nTrials', nTrials, 'nFailed', nFailed, 'failRate', nFailed / nTrials);
+if any(ok)
+    usedE = e(ok);
+    s.biasX = mean(dx(ok));  s.biasY = mean(dy(ok));
+    s.stdX  = std(dx(ok));   s.stdY  = std(dy(ok));
+    [s.rmsRadial, s.rmsX, s.rmsY] = rms_error(xEst, yEst, xTrue, yTrue);
+    s.meanE   = mean_error(xEst, yEst, xTrue, yTrue);
+    s.medianE = median(usedE);
+    sortedE   = sort(usedE);
+    s.p95E    = sortedE(ceil(0.95 * numel(sortedE)));
+else
+    [s.biasX, s.biasY, s.stdX, s.stdY, s.rmsRadial, s.rmsX, s.rmsY, ...
+     s.meanE, s.medianE, s.p95E] = deal(NaN);
+end
 
 % Self-check: run on CG output from test_centroiders' Figure 3 (sigma 0.7,
 % S = 5,000, true +0.3 px): biasX ~ -0.04, stdX ~ 0.06, failRate 0,
 % and rmsX^2 ~ biasX^2 + stdX^2.
+
 end

@@ -18,11 +18,18 @@ function [rmsRadial, rmsX, rmsY, nUsed] = rms_error(xEst, yEst, xTrue, yTrue)
 %     than it is.
 %   - rmsRadial^2 = rmsX^2 + rmsY^2 (a quick self-check).
 
-% TODO: [dx, dy, e] = centroid_error(xEst, yEst, xTrue, yTrue)
-% TODO: ok = trials where e is not NaN; nUsed = number of them
-% TODO: if nUsed == 0: return NaN for all three RMS values (avoid 0/0 warnings)
-% TODO: rmsRadial, rmsX, rmsY over the ok trials only
-rmsRadial = NaN;  rmsX = NaN;  rmsY = NaN;  nUsed = 0;   % TODO: replace
+[dx, dy, e] = centroid_error(xEst, yEst, xTrue, yTrue);
+ok = ~isnan(e);
+nUsed = nnz(ok);
+if nUsed > 0
+    rmsX = sqrt(mean(dx(ok).^2));
+    rmsY = sqrt(mean(dy(ok).^2));
+    rmsRadial = sqrt(mean(e(ok).^2));
+else
+    rmsX = NaN;
+    rmsY = NaN;
+    rmsRadial = NaN;
+end
 
 % Self-check: errors (0.3, 0) and (0, 0.4), one NaN trial
 %   -> rmsX = sqrt(0.045) = 0.2121, rmsY = sqrt(0.08) = 0.2828,

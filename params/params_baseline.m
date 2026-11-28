@@ -107,19 +107,21 @@ p.detect.mag0_e              = p.detect.tau_atm * p.optics.transmittance * p.det
 % Label any signal S with a magnitude: Mv = -2.5 * log10(S / mag0_e).
 
 % Detection magnitude, [Wei] Eq. 9 (solves [Wei] Eq. 8 for the faintest detectable star):
-p.detect.eta                 = 0.113;  % second-type pixel share of mu_0 for a static star (trail length 0); [Wei] Table 2
+p.detect.eta                 = 0.113;  % decided: mean second-type share for neighbourRule = 'four' at sigma 0.7
+                                      % (own spot model); [Wei] Table 2's 0.0831 is the 8-neighbour equivalent
 V  = p.detect.detect_threshold;
 P  = p.noise.prnu;
 R2 = p.noise.noise_floor_e^2;           % n_DC^2 + n_TN^2 + n_FPN^2 + n_ADC^2
 s2nd_e = (V^2 + sqrt(V^4 + 4 * (1 - V^2 * P^2) * V^2 * R2)) / (2 * (1 - V^2 * P^2));  % ~202 e- per second-type pixel
-p.detect.mv_limit            = log(p.detect.mag0_e * p.detect.eta / s2nd_e) / log(2.512);  % ~8.3
-p.detect.min_signal_e        = s2nd_e / p.detect.eta;  % ~2,430 e-: faintest detectable star (total signal)
-% Stars below min_signal_e (e.g. S = 1,000 in the main sweep) are below the detection threshold:
+p.detect.mv_limit            = log(p.detect.mag0_e * p.detect.eta / s2nd_e) / log(2.512);  % ~8.67
+p.detect.min_signal_e        = s2nd_e / p.detect.eta;  % ~1,790 e-: faintest detectable star (total signal)
+% Stars below min_signal_e (S = 1,000 in the main sweep; S = 2,000 is now above it) are below the detection threshold:
 % treat them as a stress case, not a normal faint star.
 
 %% Centroiding
-p.centroid.wcgWeightRule     = 'intensity';
-p.centroid.fgfInitRule       = 'box3';
+p.centroid.wcgWeightRule     = 'intensity';  % W_i = I_i (squared gray centroid); [Wan] Eq. 2, Sec. 1
+p.centroid.fgfInitRule       = 'box3';  % 3x3 around the brightest pixel; deviation from [Wan] Sec. 2.4
+                                      % 'top5', which is singular when the 5 pixels span only 2 rows/columns
 p.centroid.fgf_T             = 3;     % Fast GF keeps pixels with estimated SNR > T; [Wan] Eq. 21, Sec. 3.2
 % phi(r) stays within (0.81, 1.15) for SNR > 3; [Wan] Eq. 11, Fig. 2.
 p.centroid.fgf_min_px        = 5;     % Fast GF needs at least this many pixels; [Wan] Sec. 2.4, Sec. 3.2
@@ -130,13 +132,18 @@ p.centroid.gf_max_iter       = 50;       % runaway guard (typical: 4-13 iteratio
 p.centroid.gf_lambda0        = 1e-3;     % starting LM damping
 p.centroid.gf_lambda_factor  = 10;       % damping divided / multiplied by this per step
 p.centroid.gf_sigma0_px      = 1;        % starting width guess (processor doesn't know sigma)
-p.centroid.negPixelRule      = 'clip';    % decision: 'clip' or 'keep', same for CG and WCG
+p.centroid.negPixelRule      = 'clip';    % decided: negative pixels set to 0 (required by WCG and GF)
 
-%% Supervisor (thresholds tuned from Stage 5 results)
-p.supervisor.snr_switch      = NaN;   % estimated SNR below which the supervisor falls back from Fast GF ([Wan] Eq. 19-20)
-p.supervisor.valid_px_min    = NaN;   % minimum valid pixels before falling back
-p.supervisor.saturation_DN   = NaN;   % pixel code treated as saturated (e.g. adc_max_DN)
-p.supervisor.outlierRule     = '';    % decision: outlier test method
+%% Supervisor (Option A: estimate SNR first, then choose one method)
+% Thresholds marked "tune" are chosen on p.sim.tuning_seed only; results are reported on p.sim.test_seed.
+p.supervisor.snrEstRule       = 'box3';   % 'peak' or 'box3' (estimate_snr_roi)
+p.supervisor.snr_switch       = NaN;      % tune: estimated SNR below which Fast GF isn't trusted
+p.supervisor.sigma_switch_px  = NaN;      % tune: estimated width above which WCG is used
+p.supervisor.lowSnrMethodRule = 'wcg';    % 'wcg' (cheap) or 'gauss_fit_std' (accurate, costly)
+p.supervisor.saturation_DN    = p.sensor.adc_max_DN;  % raw code treated as saturated (check_saturation)
+p.supervisor.outlierRule      = 'basic';  % 'basic' (status, NaN, off-centre) or 'full' (+ sigma, pixels)
+p.supervisor.centre_tol_px    = 1;        % max distance of an accepted centroid from the ROI centre
+p.supervisor.valid_px_min     = 5;        % min Fast GF pixels to accept its result; [Wan] Sec. 3.2
 
 %% Metrics
 p.metrics.errorRule          = 'both';  % RMS radial error (proposal) and mean Euclidean error ([Wan] Sec. 3.3)
@@ -145,25 +152,30 @@ p.metrics.errorRule          = 'both';  % RMS radial error (proposal) and mean E
 p.sim.n_trials               = 10000; % Monte Carlo trials per setting; [Wan] Sec. 3.3
 p.sim.seed                   = 123;   % base seed, fixed for reproducibility
 % Per-setting seed = base seed + setting index, so any setting can be rerun alone.
-p.sim.tuning_seed            = NaN;   % decision; seed set used to tune supervisor thresholds
-p.sim.test_seed              = NaN;   % decision; separate seed set used to report results
+p.sim.tuning_seed            = 1000;  % seed set used ONLY to tune supervisor thresholds
+p.sim.test_seed              = 2000;  % separate seed set used to report every result (never tune on it)
 
 %% Processor
-p.proc.coreRule              = 'STM32F401CCU6 (Cortex-M4F)';  % two boards used; document the split
-p.proc.clock_MHz             = 84;    % STM32F401xC datasheet
+p.proc.coreRule              = 'NUCLEO-F767ZI (STM32F767ZI, Cortex-M7, double-precision FPU)';
+p.proc.clock_MHz             = 216;   % STM32F767ZI product page (ST); 2 MB flash, 512 KB SRAM
 p.proc.update_rate_Hz        = 1;     % default; frame period = 1000/rate ms. 1 Hz so the
                                       % 100 ms exposure fits; 1, 5 and 10 Hz are swept in params_sweeps.
+p.proc.cyclesPerOp           = struct('add', NaN, 'mul', NaN, 'div', NaN, 'sqrt', NaN, ...
+                                      'exp', NaN, 'log', NaN, 'cmp', NaN);  % for op_counts
+% add/mul/div/sqrt: Cortex-M7 FPU instruction timings (Arm Cortex-M7 TRM);
+% exp/log are library calls: measure them on the board (time many calls with the cycle counter).
 
 %% Timing
 % Stars per frame, [Wei] Eq. 10: N_star = 6.57 * e^(1.08 Mv) * (1 - cos(A / sqrt(pi))) / 2
 % A in degrees here (cosd). Static sensor, consistent with the stationary spot model.
 p.timing.stars_per_frame     = 6.57 * exp(1.08 * p.detect.mv_limit) ...
-                               * (1 - cosd(p.optics.fov_deg / sqrt(pi))) / 2;  % ~290-300
+                               * (1 - cosd(p.optics.fov_deg / sqrt(pi))) / 2;  % ~430
 % Mv depends on exposure, so recompute N_star for each update rate's exposure.
 % Sensitivity check: ~33 stars at Mv ~ 6.3 ([Wei] Fig. 4a-b, 1 deg/s), see params_sweeps.
 p.timing.cpu_share           = 0.5;   % fraction of CPU time allowed for centroiding (0 to 1); assumed
 p.timing.budget_cycles       = (1 / p.proc.update_rate_Hz) * p.timing.cpu_share ...
                                * p.proc.clock_MHz * 1e6 / p.timing.stars_per_frame;  % per centroid
-% Computed: Mv ~ 8.34 and N_star ~ 302 (291 if Mv is rounded to 8.3 and A to 15.3 deg).
-% At ~300 stars: ~139 k / 28 k / 14 k cycles at 1 / 5 / 10 Hz.
+% Computed (eta = 0.113): Mv ~ 8.67 and N_star ~ 430.
+% At 216 MHz and 50% CPU: ~250 k / 50 k / 25 k cycles per star at 1 / 5 / 10 Hz.
+% (With eta = 0.0831 it was Mv ~ 8.34, N_star ~ 302.)
 end

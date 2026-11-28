@@ -36,11 +36,9 @@ end
 % ---- True centroid ---------------------------------------------------------
 
 if nargin < 3
-    % DN = symsum(symsum(image(x, y), x, N/N, N), y, N/N, N);
-    % xc = symsum(symsum(((x * image(x, y))/(DN)), x, N/N, N), y, N/N, N);
-    % yc = symsum(symsum(((y * image(x, y))/(DN)), y, N/N, N), x, N/N, N);
-    xc = (N + 1) / 2;
-    yc = (N + 1) / 2;
+    c  = (N + 1) / 2;  
+    xc = c + (rand - 0.5);
+    yc = c + (rand - 0.5);
 end
 
 % ---- Pixel edges -----------------------------------------------------------

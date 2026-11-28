@@ -17,7 +17,10 @@ function [meanE, nUsed] = mean_error(xEst, yEst, xTrue, yTrue)
 
 % TODO: e from centroid_error; keep the non-NaN trials; nUsed = their count
 % TODO: meanE = mean of those (NaN if nUsed == 0)
-meanE = NaN;  nUsed = 0;   % TODO: replace
+[~, ~, e] = centroid_error(xEst, yEst, xTrue, yTrue);
+validErrors = e(~isnan(e));
+nUsed = numel(validErrors);
+meanE = mean(validErrors, 'omitnan');
 
 % Self-check: errors 0.3 and 0.4 (one NaN trial) -> meanE = 0.35, nUsed = 2
 end
