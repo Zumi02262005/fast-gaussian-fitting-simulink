@@ -18,6 +18,7 @@ function [xc, yc, status, info] = supervisor(roi, p)
 %     info.sigmaEst- the estimated width used for the decision
 %     info.nSat    - saturated pixel count
 %     info.fallback- true if the first choice failed and another method ran
+%     info.firstChoice - the method the rules picked, when a fallback replaced it
 %
 %   Evidence for the rules (Stage 4 results, this project's sensor model):
 %   - FGF ~ GF accuracy, far cheaper; best on narrow, bright spots
@@ -37,45 +38,82 @@ function [xc, yc, status, info] = supervisor(roi, p)
 %     outlierRule, centre_tol_px, valid_px_min   (check_result)
 
 % ---- Check decisions are made ----------------------------------------------
-% TODO: error if snr_switch, sigma_switch_px or saturation_DN is NaN, or
-%       lowSnrMethodRule is empty / not 'wcg' / 'gauss_fit_std'
+if any(isnan([p.supervisor.snr_switch, p.supervisor.sigma_switch_px, p.supervisor.saturation_DN])) || ...
+        isempty(p.supervisor.lowSnrMethodRule) || ...
+        ~ismember(lower(p.supervisor.lowSnrMethodRule), {'wcg', 'gauss_fit_std'})
+    error('supervisor:InvalidParameters', ...
+          ['Set p.supervisor.snr_switch, sigma_switch_px and saturation_DN (not NaN), ' ...
+           'and lowSnrMethodRule (''wcg'' or ''gauss_fit_std'') in params_baseline.']);
+end
 
 xc = NaN;  yc = NaN;  status = 1;
 info = struct('method', '', 'reason', '', 'snrEst', NaN, 'sigmaEst', NaN, ...
-    'nSat', 0, 'fallback', false);
+              'nSat', 0, 'fallback', false, 'firstChoice', '');   % same fields on every call
 
 % ---- 1. Cheap estimates ----------------------------------------------------
-% TODO: [snrEst, est] = estimate_snr_roi(roi, p); fill info.snrEst, info.sigmaEst
-% TODO: [isSat, nSat] = check_saturation(roi, p); info.nSat
+[snrEst, estimate] = estimate_snr_roi(roi, p);
+info.snrEst = snrEst;
+info.sigmaEst = estimate.sigma_px;
+[~, info.nSat] = check_saturation(roi, p);
 
 % ---- 2. Choose ONE method --------------------------------------------------
-% Write the decision as an ordered list of rules; the first rule that applies
-% wins. A starting structure to adapt (your design - change the order or
-% rules if your tuning data says so):
-%   a. no signal (snrEst <= 0)              -> return status 1, reason 'no signal'
-%   b. saturated pixels present             -> ? (decide: the fitting methods
-%                                              would need the saturated pixels
-%                                              excluded first; WCG is the simple
-%                                              choice until that exists)
-%   c. snrEst < snr_switch                  -> lowSnrMethodRule
-%   d. sigmaEst > sigma_switch_px           -> wcg
-%   e. otherwise                            -> fast_gf
-% TODO: set a function handle  m = @wcg / @fast_gf / @gauss_fit_std  and
-%       info.method / info.reason from the rule that applied
+% Ordered rules; the first one that applies wins:
+%   a. no signal (snrEst <= 0)       -> return, status 1
+%   b. saturated pixels present      -> wcg (it still uses the clipped pixel, so
+%                                       expect some bias; excluding saturated pixels
+%                                       as [Wan] Sec. 2.4 does is a later improvement)
+%   c. snrEst < snr_switch           -> lowSnrMethodRule
+%   d. sigmaEst > sigma_switch_px    -> wcg
+%   e. otherwise                     -> fast_gf
+% If the width can't be estimated, sigma_px is NaN and NaN > threshold is false,
+% so such stars go to fast_gf, whose own failure checks then apply.
+if snrEst <= 0
+    info.reason = 'no signal';
+    return
+elseif info.nSat > 0
+    m = @wcg; info.method = 'wcg'; info.reason = 'saturated pixels';
+elseif snrEst < p.supervisor.snr_switch
+    info.method = lower(p.supervisor.lowSnrMethodRule);
+    m = str2func(info.method); info.reason = 'low SNR';
+elseif estimate.sigma_px > p.supervisor.sigma_switch_px
+    m = @wcg; info.method = 'wcg'; info.reason = 'wide spot';
+else
+    m = @fast_gf; info.method = 'fast_gf'; info.reason = 'narrow, adequate SNR';
+end
 
 % ---- 3. Run it and check the result ----------------------------------------
-% TODO: [xc, yc, status, mInfo] = m(roi, p)   (cg/wcg have no 4th output:
-%       call with 3 outputs for them and use struct() as mInfo)
-% TODO: [ok, why] = check_result(xc, yc, status, mInfo, roi, p)
+if ismember(info.method, {'wcg', 'cg'})        % no 4th output
+    [xc, yc, status] = m(roi, p);
+    mInfo = struct();
+else
+    [xc, yc, status, mInfo] = m(roi, p);
+end
+[ok, why] = check_result(xc, yc, status, mInfo, roi, p);
 
 % ---- 4. Fallback (only on failure) ---------------------------------------------
-% TODO: if ~ok and the method was not already wcg: run wcg instead,
-%       info.fallback = true, info.reason = [info.reason ', fallback: ' why]
-%       (WCG never reports failure, so it is the safety net; check it too and
-%        return status ~= 0 if even WCG's result fails the checks)
-% TODO: if ok, status = 0
+% WCG never reports failure on its own, so it is the safety net; its result is
+% checked too, and the star is reported as failed if even WCG's result fails.
+if ok
+    status = 0;
+elseif ~strcmp(info.method, 'wcg')
+    info.fallback    = true;
+    info.firstChoice = info.method;
+    info.method      = 'wcg';
+    info.reason      = [info.reason, ', fallback: ', why];
+    [xc, yc, status] = wcg(roi, p);
+    [ok, fallbackWhy] = check_result(xc, yc, status, struct(), roi, p);
+    if ok
+        status = 0;
+    else
+        xc = NaN;  yc = NaN;  status = 1;
+        info.reason = [info.reason, ' (wcg: ', fallbackWhy, ')'];
+    end
+else
+    xc = NaN;  yc = NaN;  status = 1;
+    info.reason = [info.reason, ', rejected: ', why];
+end
 
-% ---- Self-check ideas (tests/test_supervisor.m) ------------------------------
+% ---- Self-check ideas (tests/test_supervisor.m) -----------------------------
 % - Bright narrow star (sigma 0.5, S 25,000): info.method = 'fast_gf'
 % - Wide star (sigma 1.5, S 5,000): 'wcg' (via sigma_switch_px)
 % - Faint star (S 1,000): lowSnrMethodRule

@@ -44,28 +44,59 @@ function [snrEst, est] = estimate_snr_roi(roi, p)
 %     sigma before trusting a threshold on it.
 
 % ---- Check decisions are made ----------------------------------------------
-% TODO: error if p.supervisor.snrEstRule is empty or not 'peak' / 'box3'
+rule = lower(string(p.supervisor.snrEstRule));
+if ~ismember(rule, ["peak", "box3"])
+    error('estimate_snr_roi:snrEstRule', 'p.supervisor.snrEstRule must be ''peak'' or ''box3''.');
+end
 
 snrEst = NaN;
-est = struct('peak_DN', NaN, 'signal_e', NaN, 'sigma_px', NaN);
+est = struct('peak_DN', NaN, 'signal_e', NaN, 'sigma_px', NaN);   % initialise FIRST
 
-% ---- Known noise (electrons) -----------------------------------------------
-% TODO: g = p.sensor.gain_e_per_DN
-% TODO: sigma0^2 = dark shot (p.noise.dark_e, if enableDark) + read^2 (if enableRead)
-%       + fpn_e^2 + quantization g^2/12 (if enableQuant)   -> same terms as compute_snr
-% TODO: bgVar_e = p.noise.bg_level_e
+% ---- Known noise (electrons), same terms and switches as compute_snr -------
+g = p.sensor.gain_e_per_DN;
+sigma0Sq = p.noise.fpn_e^2;                                         % FPN (0 turns it off)
+if p.noise.enableDark && p.noise.enableShot
+    sigma0Sq = sigma0Sq + p.noise.dark_e;                           % dark shot noise
+end
+if p.noise.enableRead,  sigma0Sq = sigma0Sq + p.noise.read_noise_e^2; end
+if p.noise.enableQuant, sigma0Sq = sigma0Sq + g^2 / 12;              end
+bgVarE = p.noise.bg_level_e;                                        % Poisson background
 
 % ---- Signal ------------------------------------------------------------------
-% TODO: brightest pixel (value and row/col); est.peak_DN
-% TODO: 'peak': signal_e = peak_DN * g
-%       'box3': 3x3 block around the brightest pixel, clamped inside the ROI
-%               (same clamping as fast_gf's 'box3'); clip negatives to 0; sum * g
-% TODO: if signal_e <= 0: snrEst = 0 and return (no star)
-% TODO: snrEst from the formula for the chosen rule; est.signal_e
+[peakDn, linearIndex] = max(roi(:));
+[row, col] = ind2sub(size(roi), linearIndex);
+est.peak_DN = peakDn;
+if rule == "peak"
+    signalE = max(peakDn, 0) * g;
+    pixelCount = 1;
+else
+    % 3x3 around the brightest pixel, shrunk (not shifted) at the ROI edge;
+    % pixelCount keeps the noise term consistent with the pixels summed
+    rows = max(1, row - 1):min(size(roi, 1), row + 1);
+    cols = max(1, col - 1):min(size(roi, 2), col + 1);
+    signalE = sum(max(roi(rows, cols), 0), 'all') * g;
+    pixelCount = numel(rows) * numel(cols);
+end
+est.signal_e = signalE;
+if signalE <= 0
+    snrEst = 0;
+    return
+end
+snrEst = signalE / sqrt(signalE + pixelCount * (bgVarE + sigma0Sq));
 
 % ---- Width (second moments) --------------------------------------------------
-% TODO: clip roi at 0; CG centroid (xcg, ycg); var_x, var_y as above
-% TODO: est.sigma_px = sqrt(mean([var_x var_y])) if positive, else NaN
+clippedRoi = max(roi, 0);
+totalSignal = sum(clippedRoi, 'all');
+if totalSignal > 0
+    [xGrid, yGrid] = meshgrid(1:size(roi,2), 1:size(roi,1));
+    xCenter = sum(clippedRoi .* xGrid, 'all') / totalSignal;
+    yCenter = sum(clippedRoi .* yGrid, 'all') / totalSignal;
+    varX = sum(clippedRoi .* (xGrid - xCenter).^2, 'all') / totalSignal - 1/12;
+    varY = sum(clippedRoi .* (yGrid - yCenter).^2, 'all') / totalSignal - 1/12;
+    varianceMean = mean([varX, varY]);
+    if varianceMean > 0, est.sigma_px = sqrt(varianceMean); end
+end
+
 
 % ---- Self-check (noise-free spot, centred, sigma 0.7, all noise flags ON in p
 %      so sigma0^2 ~ 1,421 e-^2; feed the CLEAN roi so only the formula is tested) --
