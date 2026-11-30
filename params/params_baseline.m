@@ -47,7 +47,8 @@ p.optics.fov_deg            = 2 * atand(p.sensor.array_px * p.sensor.pixel_pitch
 p.psf.modelRule             = 'gaussian';  % 'gaussian', 'moffat' or 'airy'
 p.psf.sigma_px              = 0.7;    % PSF width (Gaussian radius = sigma); [Wei] Table 3
 p.psf.moffat_beta           = 2.5;    % [Trujillo]
-p.psf.fwhm_factor           = 2.355;  % FWHM = fwhm_factor * sigma, used to match PSF shapes; [Trujillo] Eq. A1
+p.psf.fwhm_factor           = 2.355;  % FWHM = fwhm_factor * sigma (= sqrt(8 ln 2)), used to match PSF shapes;
+                                      % [Trujillo] Appendix A, before Eq. A4
 p.psf.airy_width            = 'fwhm';    % TBD: matched by FWHM, or from wavelength and f-number; [Nahlik]
 p.psf.subpixel_grid_n       = 20;    % decision; sub-points per pixel side (M), Moffat and Airy only
 % Pixel integration follows [Wei] Eq. 6. Choose M by comparing Gaussian sub-grid
@@ -137,13 +138,14 @@ p.centroid.negPixelRule      = 'clip';    % decided: negative pixels set to 0 (r
 %% Supervisor (Option A: estimate SNR first, then choose one method)
 % Thresholds marked "tune" are chosen on p.sim.tuning_seed only; results are reported on p.sim.test_seed.
 p.supervisor.snrEstRule       = 'box3';   % 'peak' or 'box3' (estimate_snr_roi)
-p.supervisor.snr_switch       = 10;      % tune: estimated SNR below which Fast GF isn't trusted
-p.supervisor.sigma_switch_px  = 1;      % tune: estimated width above which WCG is used
+p.supervisor.snr_switch       = 10;       % PLACEHOLDER until tune_supervisor runs; estimated SNR below which Fast GF isn't trusted
+p.supervisor.sigma_switch_px  = 1;        % PLACEHOLDER until tune_supervisor runs; estimated width above which WCG is used
 p.supervisor.lowSnrMethodRule = 'wcg';    % 'wcg' (cheap) or 'gauss_fit_std' (accurate, costly)
 p.supervisor.saturation_DN    = p.sensor.adc_max_DN;  % raw code treated as saturated (check_saturation)
 p.supervisor.outlierRule      = 'basic';  % 'basic' (status, NaN, off-centre) or 'full' (+ sigma, pixels)
 p.supervisor.centre_tol_px    = 1;        % max distance of an accepted centroid from the ROI centre
 p.supervisor.valid_px_min     = 5;        % min Fast GF pixels to accept its result; [Wan] Sec. 3.2
+p.supervisor.sigma_range_px   = [0.3 2.5];  % plausible fitted width in px (check_result 'full')
 
 %% Metrics
 p.metrics.errorRule          = 'both';  % RMS radial error (proposal) and mean Euclidean error ([Wan] Sec. 3.3)

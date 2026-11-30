@@ -7,8 +7,9 @@ function s = params_sweeps()
 s.snr.signal_e             = [1000 2000 5000 10000 20000 25000];   % total signal levels (e-)
 % Fully unsaturated for every sigma: top level capped at 25,000 because sigma = 0.5 px
 % saturates at ~28,700 e- (10-bit ADC, 10 DN black level).
-% Detection limit is ~2,430 e- ([Wei] Eq. 9, see params_baseline), so S = 1,000 is below
-% the detection threshold: a stress case. Expect Fast GF failures there; record the failure rate.
+% Detection limit is ~1,790 e- ([Wei] Eq. 9 with eta = 0.113, see params_baseline), so
+% S = 1,000 is below the detection threshold: a stress case. S = 2,000 is just above it.
+% Expect Fast GF failures at S = 1,000; record the failure rate.
 % Magnitude labels ([Wei] Eq. 2, 100 ms): 25,000 e- ~ 5.8, 5,000 e- ~ 7.6, 1,000 e- ~ 9.3.
 s.psf.sigma_px             = [0.5 0.7 1.0 1.5];                    % PSF widths; [Wan] Sec. 3.3.2 (0.5-2 range)
 s.psf.modelRule            = {'gaussian', 'moffat', 'airy'};       % [Wan] Eq. 22; [Trujillo] Eq. A1; [Nahlik]
