@@ -143,9 +143,24 @@ p.centroid.negPixelRule      = 'clip';    % decided: negative pixels set to 0 (r
 %% Supervisor (Option A: estimate SNR first, then choose one method)
 % Thresholds marked "tune" are chosen on p.sim.tuning_seed only; results are reported on p.sim.test_seed.
 p.supervisor.snrEstRule       = 'box3';   % 'peak' or 'box3' (estimate_snr_roi)
-p.supervisor.snr_switch       = 10;       % PLACEHOLDER until tune_supervisor runs; estimated SNR below which Fast GF isn't trusted
-p.supervisor.sigma_switch_px  = 1;        % PLACEHOLDER until tune_supervisor runs; estimated width above which WCG is used
-p.supervisor.lowSnrMethodRule = 'wcg';    % 'wcg' (cheap) or 'gauss_fit_std' (accurate, costly)
+% FROZEN 2026-12-02 per update rate (experiments/tune_rate_budget.m, tuning seed, equal-weighted
+% settings, board-measured costs incl. supervisor overhead): best score that fits the per-star budget.
+%   rate | design            | snr_switch | sigma_switch | score | avg cycles/star (budget)
+%   1 Hz | B: low SNR -> GF  |     10     |     0.9      | 1.097 | 247,667 (249,381) 99%
+%   5 Hz | A: low SNR -> WCG |     10     |     1.0      | 1.110 |  28,577 ( 49,876) 57%
+%  10 Hz | A: low SNR -> WCG |      0     |     0.8      | 1.183 |  23,014 ( 24,938) 92%
+% 1 Hz Design B is the user's choice (most accurate that fits on average). Limitation to state:
+% ~1% margin, costliest setting 1.48M cycles, and a real sky (more faint stars -> more GF) raises
+% its average cost; Design A at 1 Hz would score 1.110 at ~11% of the budget.
+% Baseline = 1 Hz (p.proc.update_rate_Hz). Other rates: p = supervisor_for_rate(p, rate).
+p.supervisor.snr_switch       = 10;       % tuned (1 Hz); estimated SNR below which the low-SNR method is used
+p.supervisor.sigma_switch_px  = 0.9;      % tuned (1 Hz); estimated width above which WCG is used
+p.supervisor.lowSnrMethodRule = 'gauss_fit_std';   % tuned (1 Hz): Design B; 'wcg' = Design A
+% Per-rate table (plain arrays/char, so p stays valid for code generation):
+p.supervisor.perRate.rate_Hz         = [1    5    10];
+p.supervisor.perRate.design          = 'BAA';            % B = low SNR -> GF, A = low SNR -> WCG
+p.supervisor.perRate.snr_switch      = [10   10   0];
+p.supervisor.perRate.sigma_switch_px = [0.9  1.0  0.8];
 p.supervisor.saturation_DN    = p.sensor.adc_max_DN;  % raw code treated as saturated (check_saturation)
 p.supervisor.outlierRule      = 'basic';  % 'basic' (status, NaN, off-centre) or 'full' (+ sigma, pixels)
 p.supervisor.centre_tol_px    = 1;        % max distance of an accepted centroid from the ROI centre

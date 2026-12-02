@@ -1,23 +1,4 @@
 % TUNE_SUPERVISOR  Choose snr_switch and sigma_switch_px on the TUNING seed (Stage 5).
-%
-% Run from the project root (with src/ and params/ on the path):
-%   >> tune_supervisor
-%
-% Idea (fast): the supervisor only ever returns the result of ONE of the four
-% methods (or WCG as a fallback). So run every method once per trial, store
-% all their results plus the supervisor's inputs (snrEst, sigmaEst, nSat) and
-% each method's check_result outcome. Then "replay" the supervisor's rules for
-% every candidate threshold pair from the stored data - no re-running methods.
-%
-% Rules that are NOT tuned here: rule order, lowSnrMethodRule, saturation rule,
-% outlierRule - they come from params_baseline. Only snr_switch and
-% sigma_switch_px are searched.
-%
-% Seeds: everything here uses p.sim.tuning_seed. NEVER rerun this on
-% p.sim.test_seed - the test seed is only for the final reported results.
-%
-% Needs: random true centroid in generate_spot, src/metrics, src/supervisor.
-% Output: results/tuning/tune_supervisor.mat and Figures A-C.
 
 p0 = params_baseline();
 s0 = params_sweeps();
@@ -31,28 +12,23 @@ p0.psf.modelRule = 'gaussian';         % tune on Gaussian; final sweep tests Mof
 methodNames = {'cg', 'wcg', 'fast_gf', 'gauss_fit_std'};
 nM = numel(methodNames);
 
-% Candidate thresholds (Inf = rule never fires)
-snrCandidates = [0 3 5 8 10 12 15 20 25 30 40 50 60 80 100 150];     % 0 = never "low SNR"
+snrCandidates = [0 3 5 8 10 12 15 20 25 30 40 50 60 80 100 150];
 sigmaCandidates = [0.8 0.9 1.0 1.1 1.2 1.3 1.5 Inf];
 
 % ---- Run options ----------------------------------------------------------------
-loadSaved      = true;   % true: reuse the stored trials (skip section 1, seconds instead of hours)
+loadSaved      = true;
 savedFile      = fullfile('results', 'tuning', 'tune_supervisor.mat');
-lowSnrOverride = 'gauss_fit_std';      % '' = use params_baseline; 'wcg' or 'gauss_fit_std' to compare designs
-                          % (Design A = 'wcg', Design B = 'gauss_fit_std')
+lowSnrOverride = 'gauss_fit_std';
+
 if ~isempty(lowSnrOverride)
     p0.supervisor.lowSnrMethodRule = lowSnrOverride;
 end
-designTag = p0.supervisor.lowSnrMethodRule;    % used in printouts and the results file name
+designTag = p0.supervisor.lowSnrMethodRule;
 
 % ---- DECISIONS (yours - state them in the report) ---------------------------
-failLimit = 0.05;      % DECISION: a single method only counts as "best" in a setting
-                       % if it fails on at most this share of trials
-scoreRule = 'mean';    % DECISION: 'mean'  - mean over settings of supRMS / bestRMS (average closeness)
-                       %           'max'   - worst setting's ratio                  (worst case)
-                       %           'within10' - number of settings within 10% of best (more = better)
-failMargin = 0.02;     % DECISION: supervisor may fail at most this much more often than
-                       % the best single method in any setting, or the pair is rejected
+failLimit = 0.05;
+scoreRule = 'mean';
+failMargin = 0.02;
 
 nS = numel(signals);  nG = numel(sigmas);  nSet = nS * nG;
 
@@ -163,13 +139,13 @@ for i = 1:nI
         end
     end
 end
-ratio = supRms ./ reshape(bestRms, 1, 1, nSet);     % 1 = as good as the best single method
+ratio = supRms ./ reshape(bestRms, 1, 1, nSet);
 
 %% 4. Score each threshold pair ----------------------------------------------
 switch scoreRule
-    case 'mean',     score = mean(ratio, 3);                 % lower is better
-    case 'max',      score = max(ratio, [], 3);              % lower is better
-    case 'within10', score = -sum(ratio <= 1.10, 3);         % negated: lower is better
+    case 'mean',     score = mean(ratio, 3);
+    case 'max',      score = max(ratio, [], 3);
+    case 'within10', score = -sum(ratio <= 1.10, 3);
     otherwise, error('tune_supervisor:scoreRule', 'Unknown scoreRule "%s".', scoreRule);
 end
 % Constraint: supervisor may not fail much more often than the best single method
@@ -203,7 +179,7 @@ checkSettings = unique([1, round(nSet / 2), nSet]);
 for k = checkSettings
     p = p0;  p.psf.sigma_px = data(k).sigma;  p.star.signal_e = data(k).S;
     p.supervisor.snr_switch = snrBest;  p.supervisor.sigma_switch_px = sigmaBest;
-    rng(p0.sim.tuning_seed + k);                       % same seed -> same ROIs as step 1
+    rng(p0.sim.tuning_seed + k);
     xReal = NaN(nTrials, 1);  yReal = NaN(nTrials, 1);
     for t = 1:nTrials
         imgE = generate_spot(p);
@@ -261,7 +237,7 @@ title('Method chosen by the supervisor at the tuned thresholds');
 % Save
 if ~exist(fullfile('results', 'tuning'), 'dir'), mkdir(fullfile('results', 'tuning')); end
 if ~loadSaved
-    save(savedFile, 'data', 'nTrials');                 % the raw trials, reused by loadSaved
+    save(savedFile, 'data', 'nTrials');
 end
 save(fullfile('results', 'tuning', ['tune_supervisor_' designTag '.mat']), 'singleSummary', ...
      'singleRms', 'singleFail', 'bestRms', 'bestMethod', 'supRms', 'supFail', 'share', ...
@@ -273,34 +249,25 @@ fprintf('Now set in params_baseline (tuned on tuning_seed, tune_supervisor.m, %s
 fprintf('  p.supervisor.snr_switch      = %g;\n  p.supervisor.sigma_switch_px = %g;\n', ...
         snrBest, sigmaBest);
 
-% ---- Sanity expectations (from Stage 4 results; check yours look like this) --
-% - sigma 0.5, S >= 5,000: FGF and GF best; WCG stuck near 0.07 px
-% - sigma >= 1.0: WCG beats FGF; GF close to WCG or better
-% - S = 1,000: everything degrades; GF most accurate, FGF fails ~5-10%
-% - estimated sigma is inflated at low S (sigma 0.7, S 1,000 gave ~1.37) - this
-%   is why rule c (low SNR) comes before rule d (width)
-
 %% ---- Local functions (must be at the END of a script) -----------------------
 function [xSup, ySup, used] = replaySupervisor(d, snrSwitch, sigmaSwitch, p0, methodNames)
-% Replay supervisor.m's rules on one setting's stored data (user-written).
-% used = index into methodNames per trial (0 = failed).
 nTrials = numel(d.snrEst);
 xSup = NaN(nTrials, 1);  ySup = xSup;  used = zeros(nTrials, 1);
 wcgIndex = find(strcmp(methodNames, 'wcg'));
 gfIndex  = find(strcmp(methodNames, 'fast_gf'));
 lowIndex = find(strcmp(methodNames, p0.supervisor.lowSnrMethodRule));
 for t = 1:nTrials
-    if d.snrEst(t) <= 0, continue; end                     % rule a: no signal
-    chosen = wcgIndex;                                     % rules b and d: wcg
+    if d.snrEst(t) <= 0, continue; end
+    chosen = wcgIndex;
     if d.nSat(t) == 0 && d.snrEst(t) >= snrSwitch && ...
             ~(isfinite(d.sigmaEst(t)) && d.sigmaEst(t) > sigmaSwitch)
-        chosen = gfIndex;                                  % rule e: fast_gf
+        chosen = gfIndex;
     elseif d.nSat(t) == 0 && d.snrEst(t) < snrSwitch
-        chosen = lowIndex;                                 % rule c: low SNR
+        chosen = lowIndex;
     end
     if d.ok(t, chosen)
         used(t) = chosen;
-    elseif chosen ~= wcgIndex && d.ok(t, wcgIndex)         % fallback to wcg
+    elseif chosen ~= wcgIndex && d.ok(t, wcgIndex)
         used(t) = wcgIndex;
     end
     if used(t) > 0

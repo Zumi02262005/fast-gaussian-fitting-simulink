@@ -19,7 +19,11 @@ s.psf.moffat_beta          = [1.5 2.5 5];                          % [Trujillo]
 
 %% Update rates (project framework: at least three)
 s.timing.update_rate_Hz    = [1 5 10];                             % frame period = 1000 / rate ms
-s.timing.exposure_ms       = [NaN NaN NaN];                        % decision; one per rate, must fit the frame
+s.timing.exposure_ms       = [100 100 100];                        % DECIDED 2026-12-02: 100 ms at every rate. At 10 Hz the
+                                                                   % exposure fills the frame; the CMV4000's interleaved readout
+                                                                   % (read frame n while exposing n+1, [CMV4000] datasheet) allows it.
+                                                                   % Keeps S, N_star ~433 and the Phase B budgets/thresholds valid.
+                                                                   % (was: decision; one per rate, must fit the frame
                                                                    % period minus readout (100 ms fills the 10 Hz frame)
 % Recompute Mv ([Wei] Eq. 9) and N_star ([Wei] Eq. 10) for each exposure; shorter exposures
 % detect fewer stars, which partly relaxes the faster-rate budget.
@@ -32,24 +36,30 @@ s.timing.stars_per_frame_check = 33;                               % sensitivity
 %   B = (k^2 - 1) * sigma_0^2,  so total background noise = k * sigma_0
 % k = 1 is the baseline (B = 0).
 s.bg.k_range               = [1.0 2.5];                            % decided range of k
-s.bg.k                     = [];                                   % decision; discrete k steps within k_range
+s.bg.k                     = [1.0 1.5 2.0 2.5];                    % DECIDED 2026-12-02: discrete k steps within k_range
 s.bg.signal_max_e          = 10000;                                % decided; S <= 10,000 keeps k = 2.5 unsaturated for every sigma
-s.bg.signal_e              = [];                                   % decision; S levels to run at (<= signal_max_e)
+s.bg.signal_e              = [2000 5000 10000];                    % DECIDED 2026-12-02 (<= signal_max_e); 2,000 is just above detection
 % At k = 2.5 (B ~ 7,460 e-), the 10-bit ADC (10 DN black level, 3-sigma margin) saturates
 % above S ~ 11,800 at sigma = 0.5 and ~19,900 at sigma = 0.7.
 
 %% Abnormal: saturation scenario
 s.sat.sigma_px             = 0.7;                                  % decided
 s.sat.signal_e             = 50000;                                % decided (~magnitude 5.0, [Wei] Eq. 2)
-s.sat.positionRule         = '';                                   % decision: 'centre' (star fixed at the pixel centre)
+s.sat.positionRule         = 'uniform';                            % DECIDED 2026-12-02: random within the pixel (realistic);
+                                                                   % report the saturated subset (nSat > 0, ~11%) separately.
+                                                                   % (options were 'centre' (star fixed at the pixel centre)
                                                                    % or 'uniform' (random within the pixel)
 % At S = 50,000 with uniform positions only ~11% of trials saturate (10-bit ADC);
 % every position saturates above ~74,600 e-. A centred star hides CG's S-curve.
 % GF and Fast GF exclude saturated pixels before fitting: [Wan] Sec. 2.4 step 1, Sec. 3.3.4.
 
 %% Abnormal: other faults
-s.fault.hot_pixel_e        = NaN;                                  % decision; hot pixel / cosmic-ray amplitude (e.g. near full well)
-s.fault.edge_offset_px     = NaN;                                  % decision; star distance from the ROI centre (e.g. 2-3 px)
+s.fault.hot_pixel_e        = 13500;                                % DECIDED 2026-12-02: full well; one pixel, random position
+s.fault.hot_pixel_positionRule = 'outside3x3';                     % outside the central 3x3 (a hit on the star itself is a different case)
+s.fault.edge_offset_px     = 1.5;                                  % DECIDED 2026-12-02: star 1.5 px from the ROI centre (x), plus the
+                                                                   % usual uniform sub-pixel position. Beyond centre_tol_px = 1, so the
+                                                                   % supervisor's check_result rejects mis-centred results: report how
+                                                                   % often, and each single method's truncation error.
 
 %% Objective 4: precision study
 s.precision.formatRule     = {'double', 'single', 'fixed'};        % double first: it is the reference
