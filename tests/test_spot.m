@@ -1,16 +1,9 @@
 % TEST_SPOT  Checks for generate_spot (noise-free spot in the ROI).
-%
-% Run from the project root (with src/ and params/ on the path):
-%   >> test_spot
-%
-% Uses S = 1 so img shows the fraction of the star's light on each pixel.
-% Expected values come from the erf calculation and from check_psf_shapes
-% (in-ROI share for a centred star, sigma = 0.7 px, 7x7 ROI).
 
 p = params_baseline();
 p.star.signal_e = 1;
-c   = (p.sensor.roi_size_px + 1) / 2;   % central pixel centre (4 for a 7x7 ROI)
-tol = 1e-12;                            % floating-point tolerance for symmetry
+c   = (p.sensor.roi_size_px + 1) / 2;
+tol = 1e-12;                            
 
 if isnan(p.psf.subpixel_grid_n)
     error('test_spot:noGrid', 'Set p.psf.subpixel_grid_n in params_baseline first (e.g. 20).');

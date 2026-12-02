@@ -1,22 +1,6 @@
 clear;
 close all;
 % CHECK_PSF_SHAPES  Numeric checks and figures for generate_psf.
-%
-% Run from the project root (with src/ and params/ on the path):
-%   >> check_psf_shapes
-%    
-% Prints peak, plane integral and FWHM for every PSF shape, then draws:
-%   Figure 1 - 2D image of each shape, with the 7x7 ROI outlined
-%   Figure 2 - radial profiles on a linear scale (core shape and FWHM match)
-%   Figure 3 - radial profiles on a log scale (wings: why Moffat/Airy lose light outside the ROI)
-%
-% Expected at sigma = 0.7 px (FWHM ~ 1.65 px):
-%   shape         peak    integral (+/-10 px)   in 7x7 ROI (centred)
-%   gaussian      0.325   1.000                 ~100%
-%   moffat b=1.5  0.138   ~0.904 (heavy wings)  ~73%
-%   moffat b=2.5  0.225   ~0.998                ~96%
-%   moffat b=5    0.279   ~1.000                ~99.7%
-%   airy          0.306   ~0.971 (rings)        ~92%
 
 p = params_baseline();
 
@@ -61,13 +45,12 @@ for k = 1:nShapes
     above    = x(row >= max(row) / 2);
     fwhm     = above(end) - above(1);
     integral = sum(I(:)) * step^2;
-    inRoi    = abs(X) <= roiHalf & abs(Y) <= roiHalf;   % centred star
+    inRoi    = abs(X) <= roiHalf & abs(Y) <= roiHalf;
     roiShare = sum(I(inRoi)) * step^2;
 
     fprintf('%-16s %8.3f %10.4f %8.3f %9.1f%%\n', ...
             labels{k}, max(I(:)), integral, fwhm, 100 * roiShare);
 
-    % Basic sanity checks (stop on a clear failure)
     assert(all(I(:) >= 0), 'Negative intensity in %s', labels{k});
     assert(abs(fwhm - fwhmTarget) < 0.03, 'FWHM mismatch in %s (%.3f vs %.3f)', ...
            labels{k}, fwhm, fwhmTarget);
@@ -126,7 +109,7 @@ legend(labels, 'Location', 'northeast');
 
 % PLOT_PSF_3D  3D surface plots of each PSF shape (sigma from params_baseline).
 p = params_baseline();
-step = 0.05;                                   % px; finer = smoother surface, slower
+step = 0.05;
 x = -4:step:4;
 [X, Y] = meshgrid(x, x);
 
@@ -142,12 +125,12 @@ for k = 1:size(shapes, 1)
     I = generate_psf(X, Y, q);
 
     nexttile;
-    surf(X, Y, I, 'EdgeColor', 'none');        % solid surface, no grid lines
-    shading interp;                            % smooth colour between points
+    surf(X, Y, I, 'EdgeColor', 'none'); 
+    shading interp;    
     colormap(parula);
-    view(-35, 30);                             % azimuth, elevation (degrees)
-    camlight headlight; lighting gouraud;      % shading so the 3D shape reads clearly
-    zlim([0 0.35]);                            % same height scale for every shape
+    view(-35, 30);
+    camlight headlight; lighting gouraud;
+    zlim([0 0.35]);
     xlabel('x (px)'); ylabel('y (px)'); zlabel('Intensity (1/px^2)');
     if isnan(shapes{k, 2})
         title(shapes{k, 1});

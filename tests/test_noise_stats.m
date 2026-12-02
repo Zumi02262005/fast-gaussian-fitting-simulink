@@ -1,19 +1,4 @@
 % TEST_NOISE_STATS  Stage 3: validate apply_noise_chain one noise source at a time.
-%
-% Run from the project root (with src/ and params/ on the path):
-%   >> test_noise_stats
-%
-% Method: switch every noise source off, turn ONE back on, push many flat
-% frames through apply_noise_chain, and compare the measured statistic with
-% the value theory predicts ([Wei] Table 1 and Eq. 7; [CMV4000]).
-%
-% Sample size: nFrames x 49 pixels ~ 98,000 samples per test, so a measured
-% variance scatters by ~0.5% and a std by ~0.2%. The 2% tolerance below is
-% wide enough to pass reliably and tight enough to catch a wrong formula.
-%
-% Outputs used:
-%   img_e_noisy : electrons before digitizing  -> tests 1-4
-%   img_DN      : digitized image              -> tests 5-8
 
 p0      = params_baseline();
 N       = p0.sensor.roi_size_px;

@@ -1,9 +1,4 @@
 % TEST_METRICS  Checks for src/metrics (accuracy metrics and op_counts).
-%
-% Run from the project root (with src/ on the path):
-%   >> test_metrics
-%
-% Small hand-checkable example used throughout:
 %   trial 1: estimate (4.3, 4.0), truth (4, 4) -> dx 0.3, dy 0,   e 0.3
 %   trial 2: estimate (4.0, 4.4), truth (4, 4) -> dx 0,   dy 0.4, e 0.4
 %   trial 3: failed (NaN)

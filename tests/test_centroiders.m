@@ -1,28 +1,4 @@
 % TEST_CENTROIDERS  Checks and figures for subtract_background and the centroiders.
-%
-% Run from the project root (with src/ and params/ on the path):
-%   >> test_centroiders
-%
-% Pipeline under test:
-%   generate_spot -> apply_noise_chain -> subtract_background -> centroider
-%
-% Methods are passed as function handles (@cg, @wcg, ...) so one helper,
-% runMethod, runs the full pipeline for any of them. To add GF or Fast GF,
-% add a row to the centroiders table below with its expected values.
-%
-% Expected noise-free values come from an independent calculation (Gaussian PSF,
-% 7x7 ROI, sigma 0.7 unless stated, negPixelRule = 'clip', FGF with 'box3'):
-%                              CG       WCG (W = I, [Wan] Eq. 2)   FGF ([Wan] Sec. 2.4)
-%   x shift +0.3 error         ~0       -0.011 px                  +0.0008 px
-%   max |err|, sigma 0.3       0.054    0.197 px (S-curve)         0.031 px
-%   max |err|, sigma 1.5       0.068    0.007 px (truncation)      ~0.00001 px
-%
-% Figures 2 and 3 use sigma = sigmaScatter (0.5) and S = levels (25,000 and
-% 5,000 e-): narrow, bright spots, where FGF beats both CG and WCG. Expected
-% for a true offset of +0.3 px in x (noisy):
-%   WCG stuck near -0.07 px bias at both levels (its S-curve floor at sigma 0.5)
-%   CG  small bias, wider spread; FGF ~0 bias, tightest spread
-%
 % Figures
 %   1. Noise-free error vs true x offset, for several PSF widths
 %      (CG solid, WCG dashed, FGF dotted, same colour per sigma)
@@ -45,8 +21,8 @@ centroiders = { @cg,      'CG',  0,       0.054,  0.068,   '-';
                 @gauss_fit_std, 'GF', 0.0008, 0.031, 0.00001, '-.'};
 q = noiseOff(p0);
 nM = size(centroiders, 1);
-sigmaScatter = 0.5;            % narrow spot: where FGF wins (Figures 2 and 3)
-levels       = [25000 5000];   % signal levels for Figures 2 and 3 (e-)
+sigmaScatter = 0.5;
+levels       = [25000 5000]; 
 
 fprintf('\n==== Stage 4: subtract_background and centroiders ====\n');
 

@@ -1,43 +1,15 @@
 function [xc, yc, status, info] = supervisor(roi, p)
 % SUPERVISOR  SNR-aware choice of centroiding method for one star (Option A).
 %
-%   [xc, yc, status]       = supervisor(roi, p)
-%   [xc, yc, status, info] = supervisor(roi, p)
-%
-%   Same interface as cg / wcg / fast_gf / gauss_fit_std, so the experiments
-%   and the Simulink model can treat the supervisor as a fifth "method".
-%
-%   Architecture (user's decision, 2026-11-22): ESTIMATE FIRST, THEN CHOOSE.
-%   Cheap image-only estimates decide which ONE method runs, so the cost per
-%   star is the estimate plus one method (plus a fallback only on failure).
-%
-%   info (for the experiments and the report):
-%     info.method  - name of the method whose result was returned
-%     info.reason  - why it was chosen / why a fallback happened
-%     info.snrEst  - the estimated SNR used for the decision
-%     info.sigmaEst- the estimated width used for the decision
-%     info.nSat    - saturated pixel count
-%     info.fallback- true if the first choice failed and another method ran
-%     info.firstChoice - the method the rules picked, when a fallback replaced it
-%
-%   Evidence for the rules (Stage 4 results, this project's sensor model):
-%   - FGF ~ GF accuracy, far cheaper; best on narrow, bright spots
-%     (sigma 0.5, S >= 5,000: 3-7x better than WCG)
-%   - WCG beats FGF on wide or faint spots (sigma >= 1.0) and never fails
-%   - GF is the most accurate at low SNR (S 1,000: std ~0.12 px) but iterative
-%   - CG is never the best choice in the grid, but it is the cheapest
-%
-%   Decisions (params_baseline, p.supervisor.*) - tune them on the TUNING seed
-%   only, then report every result on the TEST seed:
-%     snrEstRule        'peak' or 'box3'        (estimate_snr_roi)
-%     snr_switch        estimated SNR below which FGF is not trusted
-%     sigma_switch_px   estimated width above which WCG is preferred over FGF
-%     lowSnrMethodRule  method for low SNR: 'wcg' (cheap) or 'gauss_fit_std'
-%                       (accurate, costly - may not fit the 10 Hz budget)
-%     saturation_DN     raw code treated as saturated (check_saturation)
-%     outlierRule, centre_tol_px, valid_px_min   (check_result)
+% Code-generation port (2026-12-02): same rules, thresholds, checks and fallback
+% as before (original kept in supervisor.m.bak and tests/supervisor_orig.m).
+% Mechanical changes only, so the board's C compiler accepts it:
+%   - method chosen as a numeric ID + switch (no function handles / str2func)
+%   - one fixed-type mInfo (sigma, nPixels; NaN = the method doesn't report it)
+%   - text fields (info.method, reason, firstChoice) are built only in MATLAB
+%     (reasonId 1 saturated, 2 low SNR, 3 wide spot, 4 narrow + adequate SNR)
+%   - info.methodId: 1 cg, 2 wcg, 3 fast_gf, 4 gauss_fit_std, 0 none
 
-% ---- Check decisions are made ----------------------------------------------
 if any(isnan([p.supervisor.snr_switch, p.supervisor.sigma_switch_px, p.supervisor.saturation_DN])) || ...
         isempty(p.supervisor.lowSnrMethodRule) || ...
         ~ismember(lower(p.supervisor.lowSnrMethodRule), {'wcg', 'gauss_fit_std'})
@@ -45,10 +17,11 @@ if any(isnan([p.supervisor.snr_switch, p.supervisor.sigma_switch_px, p.superviso
           ['Set p.supervisor.snr_switch, sigma_switch_px and saturation_DN (not NaN), ' ...
            'and lowSnrMethodRule (''wcg'' or ''gauss_fit_std'') in params_baseline.']);
 end
+inMatlab = coder.target('MATLAB');   % text fields only here
 
 xc = NaN;  yc = NaN;  status = 1;
 info = struct('method', '', 'reason', '', 'snrEst', NaN, 'sigmaEst', NaN, ...
-              'nSat', 0, 'fallback', false, 'firstChoice', '');   % same fields on every call
+              'nSat', 0, 'fallback', false, 'firstChoice', '', 'methodId', 0);
 
 % ---- 1. Cheap estimates ----------------------------------------------------
 [snrEst, estimate] = estimate_snr_roi(roi, p);
@@ -56,69 +29,96 @@ info.snrEst = snrEst;
 info.sigmaEst = estimate.sigma_px;
 [~, info.nSat] = check_saturation(roi, p);
 
-% ---- 2. Choose ONE method --------------------------------------------------
-% Ordered rules; the first one that applies wins:
-%   a. no signal (snrEst <= 0)       -> return, status 1
-%   b. saturated pixels present      -> wcg (it still uses the clipped pixel, so
-%                                       expect some bias; excluding saturated pixels
-%                                       as [Wan] Sec. 2.4 does is a later improvement)
-%   c. snrEst < snr_switch           -> lowSnrMethodRule
-%   d. sigmaEst > sigma_switch_px    -> wcg
-%   e. otherwise                     -> fast_gf
-% If the width can't be estimated, sigma_px is NaN and NaN > threshold is false,
-% so such stars go to fast_gf, whose own failure checks then apply.
+% ---- 2. Choose one method (rules a-e) ----------------------------------------
 if snrEst <= 0
-    info.reason = 'no signal';
+    if inMatlab, info.reason = 'no signal'; end
     return
 elseif info.nSat > 0
-    m = @wcg; info.method = 'wcg'; info.reason = 'saturated pixels';
+    methodId = 2;  reasonId = 1;      % saturated pixels
 elseif snrEst < p.supervisor.snr_switch
-    info.method = lower(p.supervisor.lowSnrMethodRule);
-    m = str2func(info.method); info.reason = 'low SNR';
+    if strcmpi(p.supervisor.lowSnrMethodRule, 'gauss_fit_std')
+        methodId = 4;
+    else
+        methodId = 2;
+    end
+    reasonId = 2;                     % low SNR
 elseif estimate.sigma_px > p.supervisor.sigma_switch_px
-    m = @wcg; info.method = 'wcg'; info.reason = 'wide spot';
+    methodId = 2;  reasonId = 3;      % wide spot
 else
-    m = @fast_gf; info.method = 'fast_gf'; info.reason = 'narrow, adequate SNR';
+    methodId = 3;  reasonId = 4;      % narrow, adequate SNR
+end
+info.methodId = methodId;
+if inMatlab
+    info.method = methodName(methodId);
+    info.reason = reasonName(reasonId);
 end
 
 % ---- 3. Run it and check the result ----------------------------------------
-if ismember(info.method, {'wcg', 'cg'})        % no 4th output
-    [xc, yc, status] = m(roi, p);
-    mInfo = struct();
-else
-    [xc, yc, status, mInfo] = m(roi, p);
-end
+[xc, yc, status, mInfo] = runMethod(methodId, roi, p);
 [ok, why] = check_result(xc, yc, status, mInfo, roi, p);
 
 % ---- 4. Fallback (only on failure) ---------------------------------------------
-% WCG never reports failure on its own, so it is the safety net; its result is
-% checked too, and the star is reported as failed if even WCG's result fails.
 if ok
     status = 0;
-elseif ~strcmp(info.method, 'wcg')
-    info.fallback    = true;
-    info.firstChoice = info.method;
-    info.method      = 'wcg';
-    info.reason      = [info.reason, ', fallback: ', why];
-    [xc, yc, status] = wcg(roi, p);
-    [ok, fallbackWhy] = check_result(xc, yc, status, struct(), roi, p);
+elseif methodId ~= 2
+    info.fallback = true;
+    info.methodId = 2;
+    if inMatlab
+        info.firstChoice = info.method;
+        info.method      = 'wcg';
+        info.reason      = [info.reason, ', fallback: ', why];
+    end
+    [xc, yc, status, mInfo] = runMethod(2, roi, p);
+    [ok, fallbackWhy] = check_result(xc, yc, status, mInfo, roi, p);
     if ok
         status = 0;
     else
         xc = NaN;  yc = NaN;  status = 1;
-        info.reason = [info.reason, ' (wcg: ', fallbackWhy, ')'];
+        if inMatlab, info.reason = [info.reason, ' (wcg: ', fallbackWhy, ')']; end
     end
 else
     xc = NaN;  yc = NaN;  status = 1;
-    info.reason = [info.reason, ', rejected: ', why];
+    if inMatlab, info.reason = [info.reason, ', rejected: ', why]; end
+end
 end
 
-% ---- Self-check ideas (tests/test_supervisor.m) -----------------------------
-% - Bright narrow star (sigma 0.5, S 25,000): info.method = 'fast_gf'
-% - Wide star (sigma 1.5, S 5,000): 'wcg' (via sigma_switch_px)
-% - Faint star (S 1,000): lowSnrMethodRule
-% - Saturated (sigma 0.7, S 50,000): the rule-b choice, nSat > 0
-% - Over a sweep, the supervisor's RMS error should be at or below the best
-%   single method at every setting (the claim of the project), at a cost
-%   between WCG's and FGF's. Plot both.
+% ==== Local functions =======================================================
+function [xc, yc, status, mInfo] = runMethod(methodId, roi, p)
+% RUNMETHOD  Call one centroider; mInfo has the same fields for every method
+%   (NaN where the method doesn't report it, so check_result skips that check).
+mInfo = struct('sigma', [NaN NaN], 'nPixels', NaN);
+switch methodId
+    case 1
+        [xc, yc, status] = cg(roi, p);
+    case 2
+        [xc, yc, status] = wcg(roi, p);
+    case 3
+        [xc, yc, status, fInfo] = fast_gf(roi, p);
+        mInfo.sigma = fInfo.sigma;
+        mInfo.nPixels = fInfo.nPixels;
+    otherwise
+        [xc, yc, status, gInfo] = gauss_fit_std(roi, p);
+        mInfo.sigma = gInfo.sigma;
+end
+end
+
+function name = reasonName(reasonId)
+% REASONNAME  Text for info.reason (MATLAB only); same wording as before.
+switch reasonId
+    case 1, name = 'saturated pixels';
+    case 2, name = 'low SNR';
+    case 3, name = 'wide spot';
+    otherwise, name = 'narrow, adequate SNR';
+end
+end
+
+function name = methodName(methodId)
+% METHODNAME  Text name for info.method (MATLAB only).
+switch methodId
+    case 1, name = 'cg';
+    case 2, name = 'wcg';
+    case 3, name = 'fast_gf';
+    case 4, name = 'gauss_fit_std';
+    otherwise, name = '';
+end
 end

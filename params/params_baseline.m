@@ -126,6 +126,11 @@ p.centroid.fgfInitRule       = 'box3';  % 3x3 around the brightest pixel; deviat
 p.centroid.fgf_T             = 3;     % Fast GF keeps pixels with estimated SNR > T; [Wan] Eq. 21, Sec. 3.2
 % phi(r) stays within (0.81, 1.15) for SNR > 3; [Wan] Eq. 11, Fig. 2.
 p.centroid.fgf_min_px        = 5;     % Fast GF needs at least this many pixels; [Wan] Sec. 2.4, Sec. 3.2
+p.centroid.fgfSolveRule      = 'normal'; % 'qr' = as written (rank SVD + n-by-5 pivoted QR, ~127k cycles on the F767)
+                                        % 'normal' = 5x5 normal equations ([Wan] Eq. 16), centred coords, Cholesky
+p.centroid.fgfPivotTol       = 1e-8;   % 'normal': fail if min Cholesky pivot ratio R(j,j)^2/M(j,j) < tol;
+                                        % reproduces rank(D) < 5 in 100% of 22,720 simulated fits
+                                        % (singular <= 1.2e-14, full rank >= 2.2e-3); recheck for single (Stage 7)
 p.centroid.gfSolverRule      = 'lm';     % Levenberg-Marquardt; [Wan] Sec. 2.2, ref. [18]
 p.centroid.gfInitGuessRule   = 'wcg';    % centre from wcg, A = brightest pixel
 p.centroid.gf_tol_px         = 1e-6;     % stop when the centroid step is below this
@@ -162,10 +167,33 @@ p.proc.coreRule              = 'NUCLEO-F767ZI (STM32F767ZI, Cortex-M7, double-pr
 p.proc.clock_MHz             = 216;   % STM32F767ZI product page (ST); 2 MB flash, 512 KB SRAM
 p.proc.update_rate_Hz        = 1;     % default; frame period = 1000/rate ms. 1 Hz so the
                                       % 100 ms exposure fits; 1, 5 and 10 Hz are swept in params_sweeps.
-p.proc.cyclesPerOp           = struct('add', NaN, 'mul', NaN, 'div', NaN, 'sqrt', NaN, ...
-                                      'exp', NaN, 'log', NaN, 'cmp', NaN);  % for op_counts
-% add/mul/div/sqrt: Cortex-M7 FPU instruction timings (Arm Cortex-M7 TRM);
-% exp/log are library calls: measure them on the board (time many calls with the cycle counter).
+% ---- Measured on the board (DWT cycle counter, 2026-11-30 / 12-02) -------------------
+% Build: MATLAB Coder 26.1 C, STM32CubeIDE GCC -O2, -mfpu=fpv5-d16 -mfloat-abi=hard,
+% I/D cache on, 216 MHz. Raw data: results/board/ops_cycles.csv, method_cycles.csv,
+% linalg_cycles.csv. Build-to-build noise ~0.5-1% (code layout).
+% Op latency: one op in a dependent chain (cycles), loop baseline removed.
+p.proc.cyclesPerOp           = struct('add', 4, 'mul', 7, 'div', 32, 'sqrt', 40, ...
+                                      'exp', 131, 'log', 156, 'cmp', 3);   % double; cmp = fmax
+p.proc.cyclesPerOpSingle     = struct('add', 3, 'mul', 3, 'div', 18, 'sqrt', 22, ...
+                                      'exp', 96, 'log', 90, 'cmp', 3);     % single (Stage 7)
+% Cost per pixel of one pass over the 7x7 ROI, loads/stores/loop included (cycles).
+% Rule that fits all four: ~5 (load/store/loop) + op latencies. op_counts needs this term:
+% arithmetic-only predicted cg at -44%; with passes +1.1% (cg), -0.3% (wcg, predicted before the run).
+p.proc.cyclesPerPass         = struct('sum', 5.1, 'mul', 13.1, 'coordMul', 15.1, 'clip', 8.1);  % double
+p.proc.cyclesPerPassSingle   = struct('sum', 3.2, 'mul', 5.1);
+% Measured cost per call of each centroider (cycles), 4 board ROIs, all match MATLAB.
+%   cg, wcg      : data-independent
+%   fast_gf      : fixed + perPixel * nPixels (pixels in the 2nd fit); least-squares fit, residuals <= 0.3%
+%                  'normal' = redesign (5x5 Cholesky), 'qr' = as written (rank SVD + pivoted QR)
+%   gauss_fit_std: fixed + perIter * iterations (incl. rejected steps); residuals <= 0.1%
+p.proc.methodCycles.cg            = 2660;
+p.proc.methodCycles.wcg           = 3100;
+p.proc.methodCycles.fast_gf       = struct('fixed', 42131, 'perPixel', 716);    % 'normal'
+p.proc.methodCycles.fast_gf_qr    = struct('fixed', 93057, 'perPixel', 3029);   % as written
+p.proc.methodCycles.gauss_fit_std = struct('fixed', 18084, 'perIter', 74066);
+% Supervisor overhead = supervisor - chosen method (same build): estimate_snr_roi (SNR + width
+% moments, most of it) + check_saturation + check_result. Paid by EVERY star.
+p.proc.methodCycles.supervisor    = struct('overheadFastGF', 8400, 'overheadWCG', 9700);
 
 %% Timing
 % Stars per frame, [Wei] Eq. 10: N_star = 6.57 * e^(1.08 Mv) * (1 - cos(A / sqrt(pi))) / 2

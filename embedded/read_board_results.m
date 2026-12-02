@@ -1,13 +1,20 @@
 %% read_board_results.m - read the harness CSV from the board and check it against MATLAB
 % Run from the project root after export_rois_c.m and after flashing the board.
+% Board lines:  M,method,k,xc,yc,status,first,min,median,max,aux   and   OP,name,prec,cycles
+% aux = method diagnostic (Fast GF: nPixels used; -1 = none)
+% The MATLAB reference for each method is computed here by calling that method on the
+% same ROIs, so a new method on the board needs no change to this script.
 % Not yet run (written without MATLAB access).
 
 %% CONFIG
-disp(serialportlist("available"));   % pick the /dev/cu.usbmodem... entry
-port = "/dev/cu.usbmodem21303";       % <- set this
+disp(serialportlist("available"));
+port = "/dev/cu.usbmodem21203";
 clockHz = 216e6;
-tol = 1e-10;                         % board vs MATLAB (double); see note at the end
-R = load(fullfile('embedded', 'roi_refs.mat'));   % rois, ref [xc yc status], cases
+tol = 1e-10;                         % board vs MATLAB (double); ~1e-15 is normal (FMA)
+p = params_baseline;
+R = load(fullfile('embedded', 'roi_refs.mat'));   % rois, cases
+outDir = fullfile('results', 'board');
+if ~isfolder(outDir), mkdir(outDir); end
 
 %% 1. Capture one run
 s = serialport(port, 115200);
@@ -29,39 +36,65 @@ while true
     if started, lines(end + 1, 1) = L; end %#ok<SAGROW>
 end
 clear s
-lines = lines(:);                    % one line per row (split below needs a column)
-disp(lines);
+lines = lines(:);
 
-%% 2. Parse
+%% 2. Clock
 clk = split(lines(startsWith(lines, "CLK,")), ",");
 fprintf('SystemCoreClock %s Hz, timer overhead %s cycles, %s calls per ROI\n', clk(2), clk(4), clk(6));
 assert(str2double(clk(2)) == clockHz, 'Clock is not %g Hz: check the CubeMX clock tree', clockHz);
 
-roiLines = lines(startsWith(lines, "ROI,"));
-F = str2double(split(roiLines, ",", 2));   % columns: tag,k,xc,yc,st,first,min,med,max
-F = F(:, 2:end);
-nRoi = size(F, 1);
-assert(nRoi == size(R.ref, 1), 'Board sent %d ROIs, MATLAB exported %d', nRoi, size(R.ref, 1));
-
-%% 3. Compare and summarise
-dx = abs(F(:, 2) - R.ref(:, 1));
-dy = abs(F(:, 3) - R.ref(:, 2));
-stOK = F(:, 4) == R.ref(:, 3);
-bothNaN = isnan(F(:, 2)) & isnan(R.ref(:, 1));
+%% 3. Methods: compare with MATLAB, summarise cycles
+mLines = lines(startsWith(lines, "M,"));
+F = split(mLines, ",", 2);           % M,method,k,xc,yc,st,first,min,med,max,aux
+method = F(:, 2);
+V = str2double(F(:, 3:end));         % k,xc,yc,st,first,min,med,max,aux
+n = size(V, 1);
+ref = NaN(n, 3);
+for i = 1:n
+    k = V(i, 1);
+    [xr, yr, sr] = feval(char(method(i)), R.rois(:, :, k), p);
+    ref(i, :) = [xr yr sr];
+end
+dx = abs(V(:, 2) - ref(:, 1));
+dy = abs(V(:, 3) - ref(:, 2));
+stOK = V(:, 4) == ref(:, 3);
+bothNaN = isnan(V(:, 2)) & isnan(ref(:, 1));
 match = (bothNaN | (dx < tol & dy < tol)) & stOK;
-T = table(F(:, 1), R.cases(:, 1), R.cases(:, 2), dx, dy, stOK, match, ...
-          F(:, 5), F(:, 6), F(:, 7), F(:, 8), F(:, 7) / clockHz * 1e6, ...
-          'VariableNames', {'k', 'sigma', 'S', 'dx', 'dy', 'statusOK', 'match', ...
-                            'first', 'min', 'median', 'max', 'median_us'});
+T = table(method, V(:, 1), R.cases(V(:, 1), 1), R.cases(V(:, 1), 2), dx, dy, stOK, match, ...
+          V(:, 5), V(:, 6), V(:, 7), V(:, 8), V(:, 7) / clockHz * 1e6, V(:, 9), ...
+          'VariableNames', {'method', 'k', 'sigma', 'S', 'dx', 'dy', 'statusOK', 'match', ...
+                            'first', 'min', 'median', 'max', 'median_us', 'aux'});
 disp(T);
 if all(match)
-    fprintf('PASS: board output matches MATLAB on all %d ROIs\n', nRoi);
+    fprintf('PASS: board output matches MATLAB on all %d method/ROI pairs\n', n);
 else
-    fprintf('FAIL on ROI(s): %s\n', mat2str(find(~match)'));
+    fprintf('FAIL on rows: %s\n', mat2str(find(~match)'));
 end
-outDir = fullfile('results', 'board');
-if ~isfolder(outDir), mkdir(outDir); end
-writetable(T, fullfile(outDir, 'cg_cycles.csv'));
+writetable(T, fullfile(outDir, 'method_cycles.csv'));
 
-% Note: tiny non-zero dx/dy (~1e-15) are normal: GCC may fuse a*b+c into one
-% FMA instruction (one rounding instead of two). Bigger differences = a real bug.
+% Per-method summary
+[g, names] = findgroups(method);
+summ = table(names, splitapply(@median, V(:, 7), g), splitapply(@min, V(:, 7), g), ...
+             splitapply(@max, V(:, 7), g), 'VariableNames', {'method', 'median_cycles', ...
+             'min_of_medians', 'max_of_medians'});
+disp(summ);
+
+%% 4. cyclesPerOp micro-benchmarks (OP lines from bench_ops.c), if present
+opLines = lines(startsWith(lines, "OP,"));
+if ~isempty(opLines)
+    O = split(opLines, ",", 2);      % OP,name,prec,cycles
+    opT = table(O(:, 2), O(:, 3), str2double(O(:, 4)), ...
+                'VariableNames', {'op', 'precision', 'cycles'});
+    disp(opT);
+    writetable(opT, fullfile(outDir, 'ops_cycles.csv'));
+end
+
+%% 5. Fast GF linear algebra alone (LA lines from bench_linalg.c), if present
+laLines = lines(startsWith(lines, "LA,"));
+if ~isempty(laLines)
+    A = split(laLines, ",", 2);      % LA,func,n,cycles,result
+    laT = table(A(:, 2), str2double(A(:, 3)), str2double(A(:, 4)), str2double(A(:, 5)), ...
+                'VariableNames', {'func', 'n', 'cycles', 'rank_result'});
+    disp(laT);
+    writetable(laT, fullfile(outDir, 'linalg_cycles.csv'));
+end
