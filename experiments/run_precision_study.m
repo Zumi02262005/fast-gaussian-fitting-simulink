@@ -1,82 +1,24 @@
 % RUN_PRECISION_STUDY  Stage 7: numeric precision of CG, WCG, Fast GF, GF and the supervisor
 % in SINGLE (and optionally fixed point) vs DOUBLE, on a subset of the Stage 6 settings,
 % same TEST seed, same ROIs.
-% SCAFFOLD (Claude, 2026-12-02). Claude wrote the plumbing (setting subset, arms, casting,
-% method runner, smoke test, metrics, cost prediction, figures); YOU write section 2 (trial
-% loop) and the method changes M1-M3 below. The original (empty) file is kept as
-% run_precision_study.m.bak.
-%
-% Questions (proposal objective 4):
-%   Q1  Is single accurate enough? Per-trial numeric error |single - double| on the SAME ROI,
-%       compared with the noise-driven error (RMS vs truth). numRatio = numP99 / RMS;
-%       numRatio < 0.01 -> precision is not the limiting factor.
-%   Q2  Does single change robustness? Status flips (double OK -> single fail = newFail,
-%       double fail -> single OK = newOk), GF iterations / status 4, supervisor route flips.
-%   Q3  Fast GF pivot tolerance: fgfPivotTol = 1e-8 is below single resolution
-%       (eps('single') ~1.2e-7). Sweep it in single AND double (arms 'single tol ...').
-%   Q4  Centred vs raw coordinates in the Fast GF normal equations (conditioning).
-%   Q5  What does single buy on the board? Predicted cycles (op_counts with cyclesPerOpSingle)
-%       -> per-rate supervisor cost vs budget. Does single remove the 1 Hz overrun (126%)?
-%   (opt) Fixed point for CG / WCG (Fixed-Point Designer), Q formats from params_sweeps.
-%
-% Casting rule: the ADC output is integer DN (10 bit), exactly representable in single. The
-% cast happens at the ADC output, BEFORE subtract_background, so the whole chain runs in the
-% tested format, as it would on the board. makeScenarioImg draws random numbers in the same
-% order as Stage 6's makeScenarioRoi -> the 'double' arm must reproduce Stage 6 bit for bit
-% (section 3 checks it against results/sweep/settings/).
-%
-% BEFORE RUNNING - method changes (YOURS, per the AI policy; one or two lines each):
-%   M1  gauss_fit_std.m: `roi = double(roi);` forces double, so GF never runs in single.
-%       Keep the input class instead. The smoke test (section 1b) prints the output class of
-%       every method and warns while a 'single' arm still returns double.
-%   M2  gauss_fit_std.m: `rcond(dampedH) < 1e-12` and `1e-12 * max(cost, eps)` are sized for
-%       double. Your call: keep them (and report what happens) or make them class-aware,
-%       e.g. via eps(class(roi)). Note gf_tol_px = 1e-6 is only ~2 ulp of a single at x ~ 4
-%       (eps(single(4)) = 4.8e-7).
-%   M3  fast_gf.m + params_baseline.m: add p.centroid.fgfCoordRule = 'centred' | 'raw';
-%       'raw' sets c = 0 before calling fgfFitNormal (the 'qr' path is raw already).
-%       Needed for Q4 only; the raw arms are skipped while the field doesn't exist.
-%   cg, wcg, fast_gf, estimate_snr_roi and check_saturation already follow the input class
-%   (meshgrid X is double; single .* double -> single). The smoke test confirms it.
-%
-% PREDICTIONS (Claude, stated BEFORE the run). Source: Python float32 vs float64 simulation of
-% the Fast GF FIRST fit (box3), 1,500 ROIs per point, approximate noise model (shot + 1,421 e-^2
-% floor, 13.18 e-/DN, 10 bit). Approximate - your MATLAB run decides.
-%   P1  Centred Fast GF: |single - double| median ~2-9e-7 px, p99 ~1e-6..3e-5 px -> about
-%       3-4 orders of magnitude below the noise error (0.01-0.3 px). Single costs nothing here.
-%   P2  Raw coordinates: the min Cholesky pivot ratio drops 2-3 orders (median ~5e-5..4e-4
-%       vs ~0.06-0.3 centred); single error grows to p99 ~1e-3 px at sigma 0.5, S 25k
-%       (~10% of the 0.0098 px RMS) and ~3e-5 px at sigma 0.7, S 5k. Centring matters in
-%       single; in double it makes no visible difference.
-%   P3  Pivot tolerance: valid centred fits had pivot ratio >= ~6e-3, so any tol up to 1e-3
-%       should reject nothing extra (double or single). At 1e-8, numerically singular single
-%       fits can slip through (expect newOk > 0 and some wild estimates at S 1k). Expected
-%       choice ~1e-4 - your decision from the table in section 3. A tol >= ~1e-5 would reject
-%       most RAW fits (P2), so the tol and the coordinate rule go together.
-%   P4  CG / WCG: numeric error ~1e-6 px or less, no status flips.
-%   P5  GF: same converged answer to ~1e-5 px; mean iterations +0..2; a few % may end in
-%       status 4 because of M2. LEAST certain prediction.
-%   P6  Cost: op-count ratio single/double ~0.61 per GF iteration (exp 96 vs 131, mul 3 vs 7,
-%       div 18 vs 32) -> 1 Hz Design B from ~126% to roughly 80% of budget, IF the board shows
-%       the same ratio. Arithmetic-only model (it missed cg by -44% before the pass term),
-%       so a single-precision board build must confirm (section 4 TODO).
 
 p0 = params_baseline();
 s0 = params_sweeps();
-nTrials    = 2000;       % per setting; numeric error is per ROI, 2,000 is plenty. 200 to debug.
-doSup      = true;       % supervisor at 1 / 5 / 10 Hz in the 'double' and 'single' arms
-doQR       = true;       % Fast GF 'qr' (as written by Wan: raw coords, rank + backslash)
-doFixed    = false;      % fixed-point arms for CG / WCG (Fixed-Point Designer)
-pivotTols  = [1e-8 1e-6 1e-5 1e-4 1e-3 1e-2];   % Q3 sweep (1e-8 = current baseline)
-onlySubset = [];         % [] = whole subset; or positions in the subset, for debugging
+nTrials    = 2000;
+doSup      = true;
+doQR       = true;
+doFixed    = false;
+pivotTols  = [1e-8 1e-6 1e-5 1e-4 1e-3 1e-2];
+onlySubset = [];
 outDir = fullfile('results', 'precision');
-setDir = fullfile(outDir, 'settings');  figDir = fullfile(outDir, 'figures');
+setDir = fullfile(outDir, 'settings_v2');
+  figDir = fullfile(outDir, 'figures');
 if ~isfolder(setDir), mkdir(setDir); end
 if ~isfolder(figDir), mkdir(figDir); end
 
-rates = s0.timing.update_rate_Hz;                                     % [1 5 10]
+rates = s0.timing.update_rate_Hz;
 baseNames  = {'cg', 'wcg', 'fast_gf', 'gauss_fit_std'};
-allMethods = [baseNames, cellstr(compose('sup@%d', rates))];          % columns of X, Y, ST, AUX
+allMethods = [baseNames, cellstr(compose('sup@%d', rates))];
 iSup = 4 + (1:numel(rates));
 nMall = numel(allMethods);
 
@@ -85,14 +27,14 @@ nMall = numel(allMethods);
 S6 = load(fullfile('results', 'sweep', 'accuracy_sweep.mat'), 'settings', 'costs', 'budgets', 'nTrials');
 settings = S6.settings;
 labels = {settings.label};
-extraLabels = {'moffat1.5 s0.7 S5k', 'moffat1.5 s0.7 S25k', ...     % heavy wings
-               'bg k2.5 s0.7 S2k', 'bg k2.5 s0.7 S10k', ...         % raised background
-               'sat s0.7 S50k'};                                     % saturation
-subset = find(strcmp({settings.scenario}, 'nominal'));               % all 24 nominal
+extraLabels = {'moffat1.5 s0.7 S5k', 'moffat1.5 s0.7 S25k', ...
+               'bg k2.5 s0.7 S2k', 'bg k2.5 s0.7 S10k', ...
+               'sat s0.7 S50k'};
+subset = find(strcmp({settings.scenario}, 'nominal'));
 for j = 1:numel(extraLabels)
     k = find(strcmp(labels, extraLabels{j}), 1);
     if isempty(k), error('precision:label', 'Setting "%s" not in accuracy_sweep.mat.', extraLabels{j}); end
-    subset(end + 1) = k; %#ok<AGROW>
+    subset(end + 1) = k;
 end
 todo = 1:numel(subset);
 if ~isempty(onlySubset), todo = onlySubset; end
@@ -106,25 +48,29 @@ mainM = 1:4;
 if doSup, mainM = [mainM, iSup]; end
 arms = mk('double', 'double', mainM, @(q) q, 'double', baseTol, 'centred', 'normal', []);
 arms(end + 1) = mk('single', 'single', mainM, @(q) q, 'double', baseTol, 'centred', 'normal', []);
-for tolV = pivotTols(pivotTols ~= baseTol)                            % Q3 (Fast GF only)
+% Decided single build (2026-12-03): fgfPivotTol and gf_tol_px from params_for_precision
+arms(end + 1) = mk('single tuned', 'single', mainM, @(q) params_for_precision(q, 'single'), 'double', ...
+                   p0.centroid.fgfPivotTolSingle, 'centred', 'normal', []);
+iTuned = numel(arms);
+for tolV = pivotTols(pivotTols ~= baseTol)
     for pr = {'double', 'single'}
         arms(end + 1) = mk(sprintf('%s tol %.0e', pr{1}, tolV), pr{1}, 3, ...
-            @(q) setfield(q, 'centroid', 'fgfPivotTol', tolV), 'double', tolV, 'centred', 'normal', []); %#ok<SFLD,AGROW>
+            @(q) setfield(q, 'centroid', 'fgfPivotTol', tolV), 'double', tolV, 'centred', 'normal', []);
     end
 end
-if hasRaw                                                             % Q4
+if hasRaw
     arms(end + 1) = mk('double raw', 'double', 3, @(q) setfield(q, 'centroid', 'fgfCoordRule', 'raw'), ...
-                       'double', baseTol, 'raw', 'normal', []); %#ok<SFLD>
+                       'double', baseTol, 'raw', 'normal', []);
     arms(end + 1) = mk('single raw', 'single', 3, @(q) setfield(q, 'centroid', 'fgfCoordRule', 'raw'), ...
-                       'double raw', baseTol, 'raw', 'normal', []); %#ok<SFLD>
+                       'double raw', baseTol, 'raw', 'normal', []);
 else
     fprintf('No p.centroid.fgfCoordRule yet (M3) -> raw-coordinate arms skipped.\n');
 end
 if doQR
     arms(end + 1) = mk('double qr', 'double', 3, @(q) setfield(q, 'centroid', 'fgfSolveRule', 'qr'), ...
-                       'double', NaN, 'raw', 'qr', []); %#ok<SFLD>
+                       'double', NaN, 'raw', 'qr', []);
     arms(end + 1) = mk('single qr', 'single', 3, @(q) setfield(q, 'centroid', 'fgfSolveRule', 'qr'), ...
-                       'double qr', NaN, 'raw', 'qr', []); %#ok<SFLD>
+                       'double qr', NaN, 'raw', 'qr', []);
 end
 if doFixed
     if ~license('test', 'Fixed_Point_Toolbox')
@@ -133,7 +79,7 @@ if doFixed
     for qq = 1:size(s0.precision.fixed_point_Q, 1)
         wl = s0.precision.fixed_point_Q(qq, 1);  fl = s0.precision.fixed_point_Q(qq, 2);
         arms(end + 1) = mk(sprintf('fixed Q%d.%d', wl, fl), 'fixed', 1:2, @(q) q, ...
-                           'double', NaN, 'centred', 'normal', [wl fl]); %#ok<AGROW>
+                           'double', NaN, 'centred', 'normal', [wl fl]);
     end
 end
 nA = numel(arms);
@@ -158,52 +104,77 @@ for m = 1:nMall
 end
 
 %% 2. Trials (YOU write this block) ----------------------------------------------------------
+% Single-precision GF solves trip MATLAB's near-singular warning (rcond ~1e-7, mostly parameter
+% scaling: A ~1e3 DN vs centre/width ~1 px). Silenced during the loop only
+wState = warning('off', 'MATLAB:nearlySingularMatrix');
 for ks = todo
-    k = subset(ks);                                     % Stage 6 index -> same seed, same ROIs
+    k = subset(ks);
     fSet = fullfile(setDir, sprintf('setting_%03d.mat', k));
-    if isfile(fSet), continue; end                      % resume: already done
+    if isfile(fSet), continue; end
     st = settings(k);
-    q = mergeMissing(st.p, p0);                         % Stage 6 params + any new fields (M3)
-    rng(p0.sim.test_seed + k);                          % TEST seed, as in Stage 6
-    % TODO: allocate
-    %   xTrue, yTrue                  nTrials x 1
-    %   X, Y, ST, AUX = NaN(nTrials, nMall, nA)    (ST = status, AUX = 4th output of runMethod)
-    % TODO: for t = 1:nTrials
-    %   [imgDN, xTrue(t), yTrue(t)] = makeScenarioImg(q, st);   % FIRST, nothing else draws rng
-    %   for a = 1:nA
-    %       qa  = arms(a).apply(q);
-    %       roi = castRoi(imgDN, arms(a), qa);                    % cast at the ADC output
-    %       for m = arms(a).methods
-    %           [X(t,m,a), Y(t,m,a), ST(t,m,a), AUX(t,m,a)] = runMethod(allMethods{m}, roi, qa);
-    %       end
-    %   end
-    % end
-    % TODO: save (keep the names - section 3 reads them):
-    %   d = struct('xTrue', xTrue, 'yTrue', yTrue, 'X', X, 'Y', Y, 'ST', ST, 'AUX', AUX);
-    %   save(fSet, 'd', 'st', 'k');
-    %   fprintf('  setting %3d (%2d/%d) %-20s done\n', k, ks, nSet, st.label);
+    q = mergeMissing(st.p, p0);
+    rng(p0.sim.test_seed + k);
+    xTrue = NaN(nTrials, 1);
+    yTrue = NaN(nTrials, 1);
+    X = NaN(nTrials, nMall, nA);
+    Y = NaN(nTrials, nMall, nA);
+    ST = NaN(nTrials, nMall, nA);
+    AUX = NaN(nTrials, nMall, nA);
+
+    for t = 1:nTrials
+        [imgDN, xTrue(t), yTrue(t)] = makeScenarioImg(q, st);
+        for a = 1:nA
+            qa = arms(a).apply(q);
+            roi = castRoi(imgDN, arms(a), qa);
+            for m = arms(a).methods
+                [X(t,m,a), Y(t,m,a), ST(t,m,a), AUX(t,m,a)] = ...
+                    runMethod(allMethods{m}, roi, qa);
+            end
+        end
+    end
+
+    d = struct('xTrue', xTrue, 'yTrue', yTrue, 'X', X, 'Y', Y, ...
+               'ST', ST, 'AUX', AUX);
+    save(fSet, 'd', 'st', 'k');
+    fprintf('  setting %3d (%2d/%d) %-20s done\n', k, ks, nSet, st.label);
 end
+warning(wState);
 
 %% 2b. Fixed point (optional, YOURS: M4) ------------------------------------------------------
-% castRoi's 'fixed' branch quantises the background-subtracted ROI to fi(roi, 1, WL, FL)
-% (a board that subtracts in integer DN, then scales). Things to decide/check before doFixed:
-%   - Range: a 10-bit ROI needs >= 11 integer bits incl. sign. Q16.8 / Q16.12 hold only
-%     +/-128 / +/-8 DN, so bright pixels SATURATE the ROI itself -> scale the ROI first
-%     (e.g. roi * 2^-4) or report it as the finding params_sweeps expects.
-%   - cg / wcg with fi inputs: meshgrid X is double, X .* fi -> fi (full precision growth);
-%     sum() grows the word length; if '/' errors for fi, use divide(numerictype(...), a, b).
-%   - Fast GF / GF in fixed point are out of scope (log/exp, 5x5 solve) - say so in the paper.
+if doFixed
+    fixedArms = find(strcmp({arms.prec}, 'fixed'));
+    if isempty(fixedArms)
+        warning('precision:noFixedArms', 'doFixed is true, but no fixed-point arms were configured.');
+    else
+        fprintf('\nFixed-point results:\n');
+        for a = fixedArms
+            for m = arms(a).methods
+                nFail = 0;
+                nTotal = 0;
+                for ks = todo
+                    k = subset(ks);
+                    L = load(fullfile(setDir, sprintf('setting_%03d.mat', k)), 'd');
+                    stA = L.d.ST(:, m, a);
+                    nFail = nFail + nnz(stA ~= 0);
+                    nTotal = nTotal + numel(stA);
+                end
+                fprintf('  %-20s %-15s failure rate: %.3g\n', ...
+                    arms(a).name, allMethods{m}, nFail / max(nTotal, 1));
+            end
+        end
+    end
+end
 
 %% 3. Metrics (written by Claude) -------------------------------------------------------------
 Nw = p0.sensor.roi_size_px;
-inWin = @(x, y) x >= 0.5 & x <= Nw + 0.5 & y >= 0.5 & y <= Nw + 0.5;   % Stage 6 Option A rule
+inWin = @(x, y) x >= 0.5 & x <= Nw + 0.5 & y >= 0.5 & y <= Nw + 0.5;
 R = {};
 stage6Match = NaN(nSet, 1);
 for ks = todo
     k = subset(ks);
     L = load(fullfile(setDir, sprintf('setting_%03d.mat', k)), 'd', 'st');
     d = L.d;  st = L.st;  n = numel(d.xTrue);
-    % (a) the double arm must reproduce Stage 6 (same seed, same ROIs, same code)
+
     f6 = fullfile('results', 'sweep', 'settings', sprintf('setting_%03d.mat', k));
     if isfile(f6)
         s6 = load(f6, 'd');  n6 = min(n, size(s6.d.xEst, 1));
@@ -233,7 +204,7 @@ for ks = todo
                 'newFail', mean(stR == 0 & stA ~= 0), 'newOk', mean(stR ~= 0 & stA == 0), ...
                 'auxMean', mean(d.AUX(:, m, a), 'omitnan'), 'auxRefMean', mean(d.AUX(:, m, r), 'omitnan'), ...
                 'auxFlip', mean(d.AUX(:, m, a) ~= d.AUX(:, m, r) & isfinite(d.AUX(:, m, r))), ...
-                'stat4', mean(stA == 4)); %#ok<SAGROW>
+                'stat4', mean(stA == 4));
         end
     end
 end
@@ -245,18 +216,21 @@ fprintf('\nDouble arm reproduces Stage 6 on %d of %d settings (%d without a Stag
 if any(ok6 == 0), warning('precision:stage6', 'Double arm differs from Stage 6 - check seeds / params before using the results.'); end
 
 % Q1/Q2 summary: single vs double, per method, worst over the subset
-fprintf('\nSingle vs double (arm ''single''), worst setting per method:\n');
-fprintf('%-15s %11s %11s %9s %9s %9s %11s\n', 'method', 'numP99 px', 'numMax px', 'numRatio', 'newFail', 'newOk', 'aux d->s');
-for m = arms(2).methods
-    q = strcmp(P.arm, 'single') & strcmp(P.method, allMethods{m});
-    fprintf('%-15s %11.2e %11.2e %9.1e %9.4f %9.4f %5.2f->%-5.2f\n', allMethods{m}, max(P.numP99(q)), ...
-            max(P.numMax(q)), max(P.numRatio(q)), max(P.newFail(q)), max(P.newOk(q)), ...
-            mean(P.auxRefMean(q), 'omitnan'), mean(P.auxMean(q), 'omitnan'));
+for sArm = {'single', 'single tuned'}
+    fprintf('\nSingle vs double (arm ''%s''), worst setting per method:\n', sArm{1});
+    fprintf('%-15s %11s %11s %9s %9s %9s %11s\n', 'method', 'numP99 px', 'numMax px', 'numRatio', 'newFail', 'newOk', 'aux d->s');
+    for m = arms(2).methods
+        q = strcmp(P.arm, sArm{1}) & strcmp(P.method, allMethods{m});
+        fprintf('%-15s %11.2e %11.2e %9.1e %9.4f %9.4f %5.2f->%-5.2f\n', allMethods{m}, max(P.numP99(q)), ...
+                max(P.numMax(q)), max(P.numRatio(q)), max(P.newFail(q)), max(P.newOk(q)), ...
+                mean(P.auxRefMean(q), 'omitnan'), mean(P.auxMean(q), 'omitnan'));
+    end
 end
 fprintf('(aux: fast_gf nPixels, gauss_fit_std iterations, sup = first choice + 10*fallback)\n');
 
 % Q3 table: Fast GF pivot tolerance (centred, normal). DECISION (yours): pick the tol.
-isTolRow = strcmp(P.method, 'fast_gf') & strcmp(P.coord, 'centred') & strcmp(P.solve, 'normal');
+isTolRow = strcmp(P.method, 'fast_gf') & strcmp(P.coord, 'centred') & strcmp(P.solve, 'normal') & ...
+           ~strcmp(P.arm, 'single tuned');
 fprintf('\nFast GF pivot tolerance (all settings; vs the double 1e-8 baseline):\n');
 fprintf('%-7s %-9s %9s %9s %9s %11s %11s\n', 'prec', 'tol', 'failRate', 'newFail', 'newOk', 'rms nom', 'numP99 max');
 for pr = {'double', 'single'}
@@ -268,13 +242,23 @@ for pr = {'double', 'single'}
                 mean(P.newFail(q)), mean(P.newOk(q)), mean(P.rms(qn), 'omitnan'), max(P.numP99(q)));
     end
 end
-% Reading it: newOk > 0 in single = fits double rejects but single accepts (numerically singular
-% systems slipping through); newFail > 0 = good fits rejected by a too-strict tol.
-% TODO (yours): chosen tol = ____ ; reason: ____ ; then set p.centroid.fgfPivotTol (single build).
+% Select the tolerance minimizing singular systems slipping through, then false rejects.
+qBase = strcmp(P.prec, 'single') & strcmp(P.method, 'fast_gf') & ...
+        strcmp(P.coord, 'centred') & strcmp(P.solve, 'normal');
+scores = NaN(numel(pivotTols), 3);
+for it = 1:numel(pivotTols)
+    q = qBase & abs(P.tol - pivotTols(it)) <= 1e-3 * pivotTols(it);
+    if any(q)
+        scores(it,:) = [max(P.newOk(q), [], 'omitnan'), ...
+                        max(P.newFail(q), [], 'omitnan'), pivotTols(it)];
+    end
+end
+[~, ord] = sortrows(scores, [1 2 3]);
+chosenTol = pivotTols(ord(1));
+% (chosenTol is saved below; set p.centroid.fgfPivotTol in params_baseline yourself after checking it)
+fprintf('\nChosen single fast-GF pivot tolerance: %.0e (minimizes newOk, then newFail).\n', chosenTol);
 
 %% 4. Cost: does single fit the budget? (written by Claude; board check = TODO) ---------------
-% Predicted single cost of each method = measured double cost x op-count ratio single/double
-% (op_counts with p.proc.cyclesPerOpSingle). PREDICTION, not a measurement.
 mc = p0.proc.methodCycles;
 qS = p0;  qS.proc.cyclesPerOp = p0.proc.cyclesPerOpSingle;
 ratio = @(meth, info) opCycles(meth, Nw, info, qS) / opCycles(meth, Nw, info, p0);
@@ -289,17 +273,13 @@ mcS.fast_gf.fixed     = mc.fast_gf.fixed * ratio('fast_gf', struct('nPixels', 0)
 mcS.fast_gf.perPixel  = mc.fast_gf.perPixel * dRatio('fast_gf', struct('nPixels', 12), struct('nPixels', 13));
 mcS.gauss_fit_std.fixed   = mc.gauss_fit_std.fixed * ratio('gauss_fit_std', struct('iterations', 0));
 mcS.gauss_fit_std.perIter = mc.gauss_fit_std.perIter * dRatio('gauss_fit_std', struct('iterations', 6), struct('iterations', 7));
-% ASSUMPTION: no op model for the supervisor overhead (mostly the width estimate) -> WCG's ratio.
 mcS.supervisor.overheadFastGF = mc.supervisor.overheadFastGF * rWCG;
 mcS.supervisor.overheadWCG    = mc.supervisor.overheadWCG * rWCG;
 fprintf('\nOp-count ratio single/double: cg %.2f, wcg %.2f, FGF fixed %.2f / per px %.2f, GF fixed %.2f / per iter %.2f\n', ...
         rCG, rWCG, mcS.fast_gf.fixed / mc.fast_gf.fixed, mcS.fast_gf.perPixel / mc.fast_gf.perPixel, ...
         mcS.gauss_fit_std.fixed / mc.gauss_fit_std.fixed, mcS.gauss_fit_std.perIter / mc.gauss_fit_std.perIter);
-% TODO (yours, optional but strongest evidence): build the library in single (gen_c_lib with
-% single example inputs), measure cg / wcg / fast_gf / gauss_fit_std / supervisor on the board
-% as in Stage 8, and replace mcS with the measured values. Then report predicted vs measured.
 
-costD = NaN(nSet, numel(rates));  costS = NaN(nSet, numel(rates));  cost6 = NaN(nSet, numel(rates));
+costD = NaN(nSet, numel(rates));  costS = NaN(nSet, numel(rates));  costT = NaN(nSet, numel(rates));  cost6 = NaN(nSet, numel(rates));
 if doSup
     for ks = todo
         k = subset(ks);
@@ -308,16 +288,19 @@ if doSup
             m = iSup(r);
             costD(ks, r) = mean(costPerTrial(L.d.AUX(:, m, 1), L.d.AUX(:, 3, 1), L.d.AUX(:, 4, 1), mc), 'omitnan');
             costS(ks, r) = mean(costPerTrial(L.d.AUX(:, m, 2), L.d.AUX(:, 3, 2), L.d.AUX(:, 4, 2), mcS), 'omitnan');
+            costT(ks, r) = mean(costPerTrial(L.d.AUX(:, m, iTuned), L.d.AUX(:, 3, iTuned), L.d.AUX(:, 4, iTuned), mcS), 'omitnan');
             cost6(ks, r) = S6.costs(k, r);
         end
     end
     budgets = S6.budgets;
     fprintf('\nSupervisor cost per star on this subset (equal weights), cycles:\n');
-    fprintf('%6s %14s %14s %14s %10s %8s %8s\n', 'rate', 'Stage 6 (dbl)', 'double', 'single (pred)', 'budget', 'dbl %', 'sgl %');
+    fprintf('%6s %14s %12s %14s %14s %10s %7s %7s %7s\n', 'rate', 'Stage 6 (dbl)', 'double', ...
+            'single (pred)', 'tuned (pred)', 'budget', 'dbl %', 'sgl %', 'tun %');
     for r = 1:numel(rates)
-        fprintf('%4d Hz %14.0f %14.0f %14.0f %10.0f %7.0f%% %7.0f%%\n', rates(r), mean(cost6(todo, r)), ...
-                mean(costD(todo, r)), mean(costS(todo, r)), budgets(r), ...
-                100 * mean(costD(todo, r)) / budgets(r), 100 * mean(costS(todo, r)) / budgets(r));
+        fprintf('%4d Hz %14.0f %12.0f %14.0f %14.0f %10.0f %6.0f%% %6.0f%% %6.0f%%\n', rates(r), ...
+                mean(cost6(todo, r)), mean(costD(todo, r)), mean(costS(todo, r)), mean(costT(todo, r)), ...
+                budgets(r), 100 * mean(costD(todo, r)) / budgets(r), 100 * mean(costS(todo, r)) / budgets(r), ...
+                100 * mean(costT(todo, r)) / budgets(r));
     end
     fprintf(['(Stage 6 column uses all %d Stage 6 trials, this run %d -> small differences are sampling.\n' ...
              ' Subset != all 189 settings: the 126%% full-sweep figure needs the single arm on all settings.)\n'], ...
@@ -399,27 +382,30 @@ end
 f = figure('Color', 'w', 'Position', [100 100 1100 420]);
 tl = tiledlayout(1, 2, 'TileSpacing', 'compact');
 nexttile; hold on; grid on;
-q = nomS & strcmp(P.arm, 'single') & strcmp(P.method, 'gauss_fit_std');
-scatter(P.auxRefMean(q), P.auxMean(q), 30, P.sigma(q), 'filled');
-lim = [0, max([P.auxRefMean(q); P.auxMean(q)]) * 1.1];  plot(lim, lim, 'k--');
+q  = nomS & strcmp(P.arm, 'single') & strcmp(P.method, 'gauss_fit_std');
+qT = nomS & strcmp(P.arm, 'single tuned') & strcmp(P.method, 'gauss_fit_std');
+scatter(P.auxRefMean(q), P.auxMean(q), 30, P.sigma(q), 'filled', 'DisplayName', 'single, gf\_tol 1e-6');
+scatter(P.auxRefMean(qT), P.auxMean(qT), 40, P.sigma(qT), 's', 'LineWidth', 1.2, 'DisplayName', 'single tuned, gf\_tol 1e-4');
+lim = [0, max([P.auxRefMean(q); P.auxMean(q); P.auxMean(qT)]) * 1.1];
+plot(lim, lim, 'k--', 'DisplayName', 'y = x');  legend('Location', 'northwest');
 cb = colorbar;  cb.Label.String = '\sigma (px)';
 xlabel('mean GF iterations, double');  ylabel('mean GF iterations, single');
 title('GF iterations per setting (nominal)');
 if doSup
     nexttile; hold on; grid on;
-    bar(1:numel(rates), [mean(costD(todo, :), 1); mean(costS(todo, :), 1)]', 'grouped');
+    bar(1:numel(rates), [mean(costD(todo, :), 1); mean(costS(todo, :), 1); mean(costT(todo, :), 1)]', 'grouped');
     plot(1:numel(rates), S6.budgets, 'k_', 'MarkerSize', 40, 'LineWidth', 2);
     set(gca, 'XTick', 1:numel(rates), 'XTickLabel', compose('%d Hz', rates), 'YScale', 'log');
     ylabel('cycles per star (subset mean)');
-    legend({'double (measured costs)', 'single (PREDICTED costs)', 'budget'}, 'Location', 'northeast');
+    legend({'double (measured costs)', 'single (PREDICTED)', 'single tuned (PREDICTED)', 'budget'}, 'Location', 'northeast');
     title('Supervisor cost: double vs single');
 end
 exportgraphics(f, fullfile(figDir, 'F7d_iterations_cost.png'), 'Resolution', 300);
 
 %% 6. Save --------------------------------------------------------------------------------------
-armsSaved = rmfield(arms, 'apply');                                   % no function handles in the .mat
+armsSaved = rmfield(arms, 'apply');
 save(fullfile(outDir, 'precision_study.mat'), 'P', 'armsSaved', 'subset', 'todo', 'nTrials', ...
-     'allMethods', 'rates', 'mcS', 'costD', 'costS', 'stage6Match');
+     'allMethods', 'rates', 'mcS', 'costD', 'costS', 'stage6Match', 'chosenTol', 'costT', 'iTuned');
 fprintf('Saved results/precision/precision_study.mat, T7_precision.csv and figures/F7*.png\n');
 
 %% ===== Local functions (written by Claude) =====================================================
@@ -429,7 +415,6 @@ a = struct('name', name, 'prec', prec, 'methods', methods, 'apply', apply, 'ref'
 end
 
 function q = mergeMissing(q, p0)
-% Add any field of p0 that the (older, Stage 6) setting params lack; existing values untouched.
 f = fieldnames(p0);
 for i = 1:numel(f)
     if ~isfield(q, f{i})
@@ -441,8 +426,6 @@ end
 end
 
 function [imgDN, xT, yT] = makeScenarioImg(q, st)
-% Same as Stage 6 makeScenarioRoi, but returns the raw ADC image (DN) so it can be cast
-% before background subtraction. Random draws in the SAME order: position, (hot pixel), noise.
 s0 = params_sweeps();
 N = q.sensor.roi_size_px;  c = (N + 1)/2;
 xT = c + rand - 0.5;  yT = c + rand - 0.5;
@@ -460,14 +443,12 @@ imgDN = apply_noise_chain(imgE, q);
 end
 
 function roi = castRoi(imgDN, arm, q)
-% Cast at the ADC output, then subtract the known background in that format.
 switch arm.prec
     case 'double'
         roi = subtract_background(double(imgDN), q);
     case 'single'
         roi = subtract_background(single(imgDN), q);
     case 'fixed'
-        % Default model: subtract in double, quantise the ROI (see section 2b). Yours to change.
         roi = fi(subtract_background(double(imgDN), q), 1, arm.fx(1), arm.fx(2));
     otherwise
         error('precision:prec', 'Unknown precision "%s".', arm.prec);
@@ -475,15 +456,13 @@ end
 end
 
 function [x, y, st, aux, cls] = runMethod(name, roi, q)
-% One method on one ROI. Outputs stored as double; cls = class the method actually returned.
-% aux: fast_gf nPixels | gauss_fit_std iterations | supervisor first choice + 10*fallback | NaN.
 aux = NaN;
 switch name
     case 'cg',            [x, y, st] = cg(roi, q);
     case 'wcg',           [x, y, st] = wcg(roi, q);
     case 'fast_gf',       [x, y, st, i] = fast_gf(roi, q);        aux = i.nPixels;
     case 'gauss_fit_std', [x, y, st, i] = gauss_fit_std(roi, q);  aux = i.iterations;
-    otherwise                                                   % 'sup@<rate>'
+    otherwise
         rate = sscanf(name, 'sup@%d');
         [x, y, st, i] = supervisor(roi, supervisor_for_rate(q, rate));
         first = i.methodId;
@@ -497,7 +476,6 @@ x = double(x);  y = double(y);  st = double(st);  aux = double(aux);
 end
 
 function e = accStats(x, y, xT, yT, inWin)
-% error_summary with the Stage 6 window rule (out-of-window estimate = failure).
 bad = ~inWin(x, y);
 x(bad) = NaN;  y(bad) = NaN;
 e = error_summary(x, y, xT, yT);
@@ -508,7 +486,6 @@ function c = opCycles(meth, N, info, p)
 end
 
 function c = costPerTrial(auxSup, nPix, iter, mc)
-% Same cost rule as Stage 6 section 4, from the supervisor's first choice and fallback flag.
 first = mod(auxSup, 10);  fb = auxSup >= 10;
 c = mc.supervisor.overheadWCG * ones(size(auxSup));
 c(first == 3) = mc.supervisor.overheadFastGF;

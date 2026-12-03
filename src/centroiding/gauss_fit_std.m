@@ -40,7 +40,7 @@ status = 1;
 info = struct('iterations', 0, 'A', NaN, 'sigma', [NaN NaN]);
 
 % ---- Pixels as column vectors ----------------------------------------------
-roi = double(roi);
+% roi = double(roi);
 roi(roi < 0) = 0;
 
 [nRows, nCols] = size(roi);

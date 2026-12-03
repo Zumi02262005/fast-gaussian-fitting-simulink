@@ -86,8 +86,6 @@ checks(end + 1, :) = {'V3 WCG better than CG at high noise (sg >= 0.01)', all(v3
 relV3 = abs(v3MeanE(kNoisy, 3) - v3MeanE(kNoisy, 4)) ./ v3MeanE(kNoisy, 4);
 checks(end + 1, :) = {'V3 Fast GF ~= GF at every sg > 0 (< 20% or < 1e-3 px)', ...
     all(relV3 < 0.2 | abs(v3MeanE(kNoisy, 3) - v3MeanE(kNoisy, 4)) < 1e-3)};
-% Diagnostic (not a pass/fail): is a Fast GF vs GF gap driven by a few wild fits (medians agree)
-% or by a general accuracy loss (medians differ too)? Also print the failure rates.
 fprintf('\nV3 Fast GF vs GF per noise level (mean / median / p95 error, px; failure rate):\n');
 fprintf('   sg     FGF mean  GF mean  diff%%  | FGF med  GF med  diff%% | FGF p95  GF p95 | fail FGF  GF\n');
 for iS = kNoisy

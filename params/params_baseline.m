@@ -131,9 +131,16 @@ p.centroid.fgfSolveRule      = 'normal'; % 'qr' = as written (rank SVD + n-by-5 
 p.centroid.fgfPivotTol       = 1e-8;   % 'normal': fail if min Cholesky pivot ratio R(j,j)^2/M(j,j) < tol;
                                         % reproduces rank(D) < 5 in 100% of 22,720 simulated fits
                                         % (singular <= 1.2e-14, full rank >= 2.2e-3); recheck for single (Stage 7)
+p.centroid.fgfPivotTolSingle = 1e-4;   % DECIDED 2026-12-03 (Stage 7): single-precision build. 1e-5 is the smallest
+                                        % tol at which single matches double (0 bad accepts); 1e-4 adds a 10x margin
+                                        % for board-vs-MATLAB rounding (false reject -> WCG fallback, false accept ->
+                                        % possibly wrong centroid). Cost: 0.56% more rejections. params_for_precision.m
 p.centroid.gfSolverRule      = 'lm';     % Levenberg-Marquardt; [Wan] Sec. 2.2, ref. [18]
 p.centroid.gfInitGuessRule   = 'wcg';    % centre from wcg, A = brightest pixel
 p.centroid.gf_tol_px         = 1e-6;     % stop when the centroid step is below this
+p.centroid.gf_tol_px_single  = 1e-4;     % DECIDED 2026-12-03 (Stage 7): single build. 1e-6 is ~2 ulp of a single at
+                                         % x ~ 4 -> GF needed 8.1 -> 15.2 iterations; 1e-4 px is ~100x below the best
+                                         % RMS (0.0098 px). To be confirmed by the 'single tuned' arm.
 p.centroid.gf_max_iter       = 50;       % runaway guard (typical: 4-13 iterations)
 p.centroid.gf_lambda0        = 1e-3;     % starting LM damping
 p.centroid.gf_lambda_factor  = 10;       % damping divided / multiplied by this per step
