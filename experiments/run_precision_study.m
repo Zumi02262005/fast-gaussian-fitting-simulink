@@ -22,8 +22,7 @@ allMethods = [baseNames, cellstr(compose('sup@%d', rates))];
 iSup = 4 + (1:numel(rates));
 nMall = numel(allMethods);
 
-%% 1. Setting subset and arms (written by Claude) ---------------------------------------------
-% Settings come from the Stage 6 file, so labels, params and seeds are identical.
+%% 1. Setting subset and arms ---------------------------------------------
 S6 = load(fullfile('results', 'sweep', 'accuracy_sweep.mat'), 'settings', 'costs', 'budgets', 'nTrials');
 settings = S6.settings;
 labels = {settings.label};
@@ -41,14 +40,12 @@ if ~isempty(onlySubset), todo = onlySubset; end
 nSet = numel(subset);
 fprintf('%d settings (24 nominal + %d stress), %d trials each\n', nSet, numel(extraLabels), nTrials);
 
-% Arms: one way of running the methods. ref = arm it is compared with (same method, same ROI).
 hasRaw = isfield(p0.centroid, 'fgfCoordRule');
 baseTol = p0.centroid.fgfPivotTol;
 mainM = 1:4;
 if doSup, mainM = [mainM, iSup]; end
 arms = mk('double', 'double', mainM, @(q) q, 'double', baseTol, 'centred', 'normal', []);
 arms(end + 1) = mk('single', 'single', mainM, @(q) q, 'double', baseTol, 'centred', 'normal', []);
-% Decided single build (2026-12-03): fgfPivotTol and gf_tol_px from params_for_precision
 arms(end + 1) = mk('single tuned', 'single', mainM, @(q) params_for_precision(q, 'single'), 'double', ...
                    p0.centroid.fgfPivotTolSingle, 'centred', 'normal', []);
 iTuned = numel(arms);
@@ -103,9 +100,7 @@ for m = 1:nMall
     end
 end
 
-%% 2. Trials (YOU write this block) ----------------------------------------------------------
-% Single-precision GF solves trip MATLAB's near-singular warning (rcond ~1e-7, mostly parameter
-% scaling: A ~1e3 DN vs centre/width ~1 px). Silenced during the loop only
+%% 2. Trials ----------------------------------------------------------
 wState = warning('off', 'MATLAB:nearlySingularMatrix');
 for ks = todo
     k = subset(ks);
@@ -140,7 +135,7 @@ for ks = todo
 end
 warning(wState);
 
-%% 2b. Fixed point (optional, YOURS: M4) ------------------------------------------------------
+%% 2b. Fixed point ------------------------------------------------------
 if doFixed
     fixedArms = find(strcmp({arms.prec}, 'fixed'));
     if isempty(fixedArms)
@@ -165,7 +160,7 @@ if doFixed
     end
 end
 
-%% 3. Metrics (written by Claude) -------------------------------------------------------------
+%% 3. Metrics -------------------------------------------------------------
 Nw = p0.sensor.roi_size_px;
 inWin = @(x, y) x >= 0.5 & x <= Nw + 0.5 & y >= 0.5 & y <= Nw + 0.5;
 R = {};
@@ -228,7 +223,7 @@ for sArm = {'single', 'single tuned'}
 end
 fprintf('(aux: fast_gf nPixels, gauss_fit_std iterations, sup = first choice + 10*fallback)\n');
 
-% Q3 table: Fast GF pivot tolerance (centred, normal). DECISION (yours): pick the tol.
+% Q3 table: Fast GF pivot tolerance (centred, normal)
 isTolRow = strcmp(P.method, 'fast_gf') & strcmp(P.coord, 'centred') & strcmp(P.solve, 'normal') & ...
            ~strcmp(P.arm, 'single tuned');
 fprintf('\nFast GF pivot tolerance (all settings; vs the double 1e-8 baseline):\n');
@@ -255,10 +250,9 @@ for it = 1:numel(pivotTols)
 end
 [~, ord] = sortrows(scores, [1 2 3]);
 chosenTol = pivotTols(ord(1));
-% (chosenTol is saved below; set p.centroid.fgfPivotTol in params_baseline yourself after checking it)
 fprintf('\nChosen single fast-GF pivot tolerance: %.0e (minimizes newOk, then newFail).\n', chosenTol);
 
-%% 4. Cost: does single fit the budget? (written by Claude; board check = TODO) ---------------
+%% 4. Cost: does single fit the budget? ---------------
 mc = p0.proc.methodCycles;
 qS = p0;  qS.proc.cyclesPerOp = p0.proc.cyclesPerOpSingle;
 ratio = @(meth, info) opCycles(meth, Nw, info, qS) / opCycles(meth, Nw, info, p0);
@@ -307,7 +301,7 @@ if doSup
             S6.nTrials, nTrials);
 end
 
-%% 5. Figures (written by Claude; untested in MATLAB - tell me what breaks) -------------------
+%% 5. Figures -------------------
 mNames4 = baseNames;  col = lines(4);
 nomS = strcmp(P.scenario, 'nominal');
 
@@ -408,7 +402,7 @@ save(fullfile(outDir, 'precision_study.mat'), 'P', 'armsSaved', 'subset', 'todo'
      'allMethods', 'rates', 'mcS', 'costD', 'costS', 'stage6Match', 'chosenTol', 'costT', 'iTuned');
 fprintf('Saved results/precision/precision_study.mat, T7_precision.csv and figures/F7*.png\n');
 
-%% ===== Local functions (written by Claude) =====================================================
+%% ===== Local functions =====================================================
 function a = mk(name, prec, methods, apply, ref, tol, coord, solve, fx)
 a = struct('name', name, 'prec', prec, 'methods', methods, 'apply', apply, 'ref', ref, ...
            'tol', tol, 'coord', coord, 'solve', solve, 'fx', fx);

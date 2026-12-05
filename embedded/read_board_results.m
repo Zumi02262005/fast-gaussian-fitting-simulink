@@ -1,18 +1,12 @@
 %% read_board_results.m - read the harness CSV from the board and check it against MATLAB
-% Run from the project root after export_rois_c.m and after flashing the board.
-% Board lines:  M,method,k,xc,yc,status,first,min,median,max,aux   and   OP,name,prec,cycles
-% aux = method diagnostic (Fast GF: nPixels used; -1 = none)
-% The MATLAB reference for each method is computed here by calling that method on the
-% same ROIs, so a new method on the board needs no change to this script.
-% Not yet run (written without MATLAB access).
 
 %% CONFIG
 disp(serialportlist("available"));
 port = "/dev/cu.usbmodem21203";
 clockHz = 216e6;
-tol = 1e-10;                         % board vs MATLAB (double); ~1e-15 is normal (FMA)
+tol = 1e-10;
 p = params_baseline;
-R = load(fullfile('embedded', 'roi_refs.mat'));   % rois, cases
+R = load(fullfile('embedded', 'roi_refs.mat'));
 outDir = fullfile('results', 'board');
 if ~isfolder(outDir), mkdir(outDir); end
 
@@ -33,7 +27,7 @@ while true
     L = strtrim(L);
     if L == "BEGIN", started = true; continue; end
     if L == "END", break; end
-    if started, lines(end + 1, 1) = L; end %#ok<SAGROW>
+    if started, lines(end + 1, 1) = L; end
 end
 clear s
 lines = lines(:);
@@ -45,9 +39,9 @@ assert(str2double(clk(2)) == clockHz, 'Clock is not %g Hz: check the CubeMX cloc
 
 %% 3. Methods: compare with MATLAB, summarise cycles
 mLines = lines(startsWith(lines, "M,"));
-F = split(mLines, ",", 2);           % M,method,k,xc,yc,st,first,min,med,max,aux
+F = split(mLines, ",", 2);
 method = F(:, 2);
-V = str2double(F(:, 3:end));         % k,xc,yc,st,first,min,med,max,aux
+V = str2double(F(:, 3:end));
 n = size(V, 1);
 ref = NaN(n, 3);
 for i = 1:n
@@ -82,7 +76,7 @@ disp(summ);
 %% 4. cyclesPerOp micro-benchmarks (OP lines from bench_ops.c), if present
 opLines = lines(startsWith(lines, "OP,"));
 if ~isempty(opLines)
-    O = split(opLines, ",", 2);      % OP,name,prec,cycles
+    O = split(opLines, ",", 2);
     opT = table(O(:, 2), O(:, 3), str2double(O(:, 4)), ...
                 'VariableNames', {'op', 'precision', 'cycles'});
     disp(opT);
@@ -92,7 +86,7 @@ end
 %% 5. Fast GF linear algebra alone (LA lines from bench_linalg.c), if present
 laLines = lines(startsWith(lines, "LA,"));
 if ~isempty(laLines)
-    A = split(laLines, ",", 2);      % LA,func,n,cycles,result
+    A = split(laLines, ",", 2);
     laT = table(A(:, 2), str2double(A(:, 3)), str2double(A(:, 4)), str2double(A(:, 5)), ...
                 'VariableNames', {'func', 'n', 'cycles', 'rank_result'});
     disp(laT);
